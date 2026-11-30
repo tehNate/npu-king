@@ -4,6 +4,9 @@ import android.content.Context
 
 const val DEFAULT_SERVER = "https://batch.cocoio.cc"
 
+/** Default pool for fresh installs on the mainnet test fleet. */
+const val DEFAULT_COMPANY_SLUG = "batchdaddy-mainnet"
+
 /**
  * Shared settings for the UI and the foreground service.
  *
@@ -30,8 +33,13 @@ class Prefs(context: Context) {
         ) ?: "standalone"
         set(value) = sp.edit().putString("mode", value).apply()
 
+    /**
+     * A saved slug always wins, including an explicitly blank value for the
+     * platform pool. A fresh install starts on the mainnet test company; older
+     * installs that already wrote the key keep their previous behaviour.
+     */
     var companySlug: String
-        get() = sp.getString("company_slug", "") ?: ""
+        get() = sp.getString("company_slug", DEFAULT_COMPANY_SLUG) ?: DEFAULT_COMPANY_SLUG
         set(value) = sp.edit().putString("company_slug", value.trim().lowercase()).apply()
 
     var payoutAddress: String
@@ -73,6 +81,24 @@ class Prefs(context: Context) {
     var lastHeartbeat: Long
         get() = sp.getLong("last_heartbeat", 0L)
         set(value) = sp.edit().putLong("last_heartbeat", value).apply()
+
+    /**
+     * Battery policy. OFF by default for testing: the worker claims tasks at any
+     * charge level unless the user opts in. When on, the worker pauses claims
+     * (but keeps heartbeating as PAUSED) below [batteryThreshold] while unplugged.
+     */
+    var batteryPolicy: Boolean
+        get() = sp.getBoolean("battery_policy", false)
+        set(value) = sp.edit().putBoolean("battery_policy", value).apply()
+
+    var batteryThreshold: Int
+        get() = sp.getInt("battery_threshold", 20).coerceIn(5, 50)
+        set(value) = sp.edit().putInt("battery_threshold", value.coerceIn(5, 50)).apply()
+
+    /** Results waiting in the durable outbox, exposed for the UI. */
+    var pendingResults: Int
+        get() = sp.getInt("pending_results", 0)
+        set(value) = sp.edit().putInt("pending_results", value.coerceAtLeast(0)).apply()
 
     var pendingBatch: Double
         get() = sp.getFloat("pending_batch", 0f).toDouble()

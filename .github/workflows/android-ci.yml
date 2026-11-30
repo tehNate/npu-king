@@ -19,10 +19,13 @@ jobs:
       # GitHub-hosted ubuntu runners ship with the Android SDK. Do not use
       # android-actions/setup-android here: its default `sdkmanager tools`
       # package is no longer published and fails the job.
-      - name: Build debug APK
+      - name: JVM unit tests
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew test --no-daemon
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

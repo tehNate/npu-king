@@ -1,76 +1,161 @@
 # NPU King
 
-**Android NPU compute client for phone fleets.**
+**Android verified-compute and TFLite/NNAPI worker for phone fleets.**
 
-NPU King detects the phone's NPU, exposes a worker UI, and can either run
-standalone as a device probe or connect to a [BatchDaddy](https://github.com/tehNate/batch-daddy)
-tracker as a compute worker.
+NPU King runs a real, deterministic compute kernel and a real TFLite model on
+Android phones, reports what actually ran, and connects to a
+[BatchDaddy](https://github.com/tehNate/batch-daddy) tracker as a compute worker.
 
-> **Status:** beta `0.3.0`. The compute path is a labelled stub; real NNAPI /
-> QNN / Neuron inference and result verification come after the beta. The
-> package ID is still `com.batchdaddy` for upgrade continuity with the 0.2.x
-> worker. The label and product are NPU King.
+> **Status:** `0.5.0` (versionCode 6). The package ID is still
+> `com.batchdaddy` for upgrade continuity with the 0.2.x worker. The label and
+> product are NPU King. APKs are debug-signed in the beta.
 
-## Modes
+## What is implemented
 
-### Standalone
-
-No server, no account, no payout address. The app shows the detected SoC,
-vendor, driver, NNAPI level, estimated compute units, memory budget, and
-supported ops. Use it to check what the phone exposes before joining a pool.
-
-### Connect to BatchDaddy
-
-Register as a worker, optionally join a company pool, heartbeat, pull tasks,
-run the beta compute stub, and post results. Rewards are accrued by the
-tracker; the phone never holds a chain key.
-
-Settings:
-
-| Field | Meaning |
+| Capability | 0.5.0 behaviour |
 |---|---|
-| Tracker URL | BatchDaddy base URL, default `https://batch.cocoio.cc` |
-| Company pool | Optional slug; blank uses the platform BATCH pool |
-| Payout address | SS58 address (prefix 42) for rewards |
+| Verified compute | `MATMUL_I32`: deterministic xorshift32 operands, int32 matmul with wraparound, little-endian C serialization, SHA-256. Uploads only `{sha256,m,n,k,compute_ms}`. |
+| Benchmark | Standalone 256×256×256 f32 matmul, warmup + 3 timed runs, best/median ms, GFLOPS, device score, thread count. |
+| Legacy jobs | Unknown/CUSTOM_BINARY jobs still run the 0.3.x XOR path, byte-for-byte. |
+| TFLite | Bundled MobileNetV1 0.25 224 quantized model + fixed burger test image + ImageNet labels. |
+| NNAPI | Tries `NnApiDelegate` on API 27+, disables the NNAPI reference CPU device on API 29+, falls back to a fresh CPU interpreter on any failure. |
+| Honest reporting | Reports `delegate=nnapi|cpu`, `nnapi_available`, `soc_manufacturer`, `soc_model`, `hardware`, Android version/API, latency, top1/top5. Never claims NPU execution. |
+| Robustness | Independent 30 s heartbeat coroutine, task `timeout_s`, durable result outbox with retry, battery/charging pause policy, last-20 task history. |
+| Default pool | New installs default to `batchdaddy-mainnet`; a saved slug always wins (blank = platform dev pool). |
 
-The app warns when the tracker URL uses plain `http://`. Use HTTPS for real
-payout addresses.
+## Verified `MATMUL_I32` protocol
 
-## Build
+Task payload (`payload_b64`, base64 of UTF-8 JSON):
 
-Requirements: JDK 17, Android SDK 35, Gradle 8.7 (wrapper included).
-
-```bash
-export ANDROID_HOME=/opt/android-sdk
-./gradlew assembleDebug
+```json
+{"m":8,"n":8,"k":8,"seed":1234}
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+Algorithm, frozen for the Python tracker verifier:
 
-For a local build, create `local.properties` (ignored by git):
+1. `x = seed & 0xffffffff`; if `x == 0`, `x = 0x12345678`.
+2. xorshift32: `x ^= (x << 13); x ^= (x >> 17); x ^= (x << 5)` with 32-bit
+   wraparound.
+3. Generate A row-major `m*k` then B row-major `k*n` from one stream; reinterpret
+   each unsigned 32-bit value as signed Int32.
+4. `C[i][j] = sum_p A[i][p] * B[p][j]` with Int32 wraparound.
+5. Serialize C row-major as unsigned 32-bit little-endian. SHA-256 those
+   `m*n*4` bytes.
 
-```properties
-sdk.dir=/opt/android-sdk
+Worker result (`data_b64` is base64 of this JSON, no C matrix is uploaded):
+
+```json
+{"sha256":"<hex>","m":8,"n":8,"k":8,"compute_ms":2.41}
 ```
 
-## How it works
+Known-answer test, also in `app/src/test/java/com/batchdaddy/compute/MatMulI32Test.kt`:
+
+```
+m=n=k=8, seed=1234
+SHA-256 = 85fcdc39515470ab8c0a78718344741e7b2f0a4ce99a365931fa1c5f51fe3bb3
+```
+
+The tracker's `verified`/`verification_error` in the result acknowledgement is
+shown in the phone's task history and a notification. A rejected MATMUL result
+is displayed as `REJECTED`; the tracker marks the task FAILED.
+
+## TFLite / NNAPI
+
+The TFLite test card and `INFERENCE` jobs use:
+
+| Asset | SHA-256 |
+|---|---|
+| `mobilenet_v1_0.25_224_quant.tflite` | `7ea6d93a52eef5ca4c564fa0eabf5ef54bb3ed036f9f8b2ade576a6d8cc2ea04` |
+| `test_image.jpg` (burger) | `97c15bbbf3cf3615063b1031c85d669de55839f59262bbe145d15ca75b36ecbf` |
+| `imagenet_labels.txt` | `536feacc519de3d418de26b2effb4d75694a8c4c0063e36499a46fa8061e2da9` |
+
+Reference result on the bundled image (center-crop 224, uint8 RGB): **top1 #934
+cheeseburger**, score 253/255 (`ai-edge-litert`, x86 CPU). The phone runs both a
+CPU baseline and an NNAPI attempt in the test card and reports whether top1
+agrees.
+
+`delegate=nnapi` means TFLite delegated through Android NNAPI. It does **not**
+mean an NPU executed the model:
+
+- NNAPI may partition the graph; unsupported ops stay on TFLite CPU.
+- On API 27–28 the NNAPI reference CPU device can be selected.
+- On API 29+ the worker sets `setUseNnapiCpu(false)` and reruns on CPU if the
+  delegate reports errors, but a vendor NNAPI driver may still implement ops on
+  CPU internally.
+- `npu_claimed` is always `false`. The NPU detection card reports an exposed
+  surface, not a benchmark of the NPU.
+
+If NNAPI is unavailable or throws, the worker reports `delegate=cpu`,
+`nnapi_attempted=true`, `nnapi_used=false`, and a `fallback_reason`. It never
+reports a fabricated NPU result.
+
+## Device matrix
+
+This build targets phones running Android 8.1+ (API 27+ for NNAPI; API 31+ for
+`SOC_MANUFACTURER`/`SOC_MODEL`). The NNAPI path is best-effort per OEM driver.
+Verify each unit with the on-device test card before trusting its score.
+
+| Device / SoC | NPU surface | 0.5.0 path | Expected reporting |
+|---|---|---|---|
+| Samsung Galaxy A55 (Exynos 1480, `s5e8845`) | Exynos NPU, vendor-private | TFLite + NNAPI attempt; CPU fallback | `soc_model=s5e8845`; delegate is `nnapi` only if the NNAPI driver accepts the model, otherwise `cpu`. Do not assume the Exynos NPU ran. |
+| MediaTek Dimensity 6000 / 7000 (`mt6835`, `mt6877`, …) | MediaTek APU/NeuroPilot; vendor SDK, not the same as stock NNAPI | TFLite + NNAPI attempt; CPU fallback | Often `delegate=cpu` or partial NNAPI; report `soc_model` from `Build.SOC_MODEL` on API 31+. |
+| MediaTek Dimensity 8000 / 9000 (`mt6895`, `mt6983`, `mt6989`, …) | MediaTek APU; vendor SDK | TFLite + NNAPI attempt; CPU fallback | NNAPI acceptance varies by OEM/driver; use the on-device card, never infer NPU use from the model name. |
+| High-end Snapdragon 8-series (`sm8450`, `sm8550`, `sm8650`, …) | Hexagon NPU via QNN; some OEMs expose NNAPI drivers | TFLite + NNAPI attempt; CPU fallback | NNAPI may delegate; QNN SDK is not bundled. `soc_manufacturer=Qualcomm` on API 31+, hardware fallback below. |
+| Pixel / Tensor | EdgeTPU, NNAPI | TFLite + NNAPI attempt; CPU fallback | NNAPI availability is good; still report delegate truthfully. |
+| Older API 26 | No NNAPI requirement | TFLite CPU only | `nnapi_available=false`, `delegate=cpu`. |
+
+On API < 31 the inference report falls back to `Build.HARDWARE` and `Build.BOARD`
+for `soc_manufacturer`/`soc_model` and labels the source
+`Build.HARDWARE/BOARD fallback`. This is best-effort and visible in the JSON.
+
+## Worker behaviour
 
 ```
 MainActivity (Compose)
-  ├── Standalone: NpuDetector probe
+  ├── Standalone: NPU probe, 256³ benchmark, NNAPI + CPU TFLite test
   └── Connect: WorkerService
         ├── POST /api/worker/register
-        ├── POST /api/companies/{slug}/join   (optional)
-        ├── POST /api/worker/heartbeat        every 30 s
-        ├── POST /api/worker/next-task        every 5 s
-        ├── execute beta stub
-        └── POST /api/worker/result
+        ├── POST /api/companies/{slug}/join       (optional; default batchdaddy-mainnet)
+        ├── heartbeat coroutine                   every 30 s, independent of compute
+        ├── POST /api/worker/next-task            every 5 s
+        ├── MATMUL_I32 | INFERENCE | legacy XOR   with task timeout
+        ├── durable result outbox                 retries after network loss
+        └── POST /api/worker/result               shows verified/rejected
 ```
 
-The tracker API contract is documented in the BatchDaddy repo:
-[`docs/API.md`](https://github.com/tehNate/batch-daddy/blob/master/docs/API.md).
+- **Heartbeat:** runs in its own coroutine, so a long matmul or TFLite run does
+  not make the phone look offline. Battery pause is reported as `PAUSED`.
+- **Timeout:** `timeout_s` (clamped 1–3600 s) wraps the compute. The int kernel
+  checks cancellation every 16 output rows; on expiry the worker posts an error
+  result so the tracker can mark/requeue the task.
+- **Outbox:** results are appended to SharedPreferences before the first POST
+  and removed only after acknowledgement. Network loss, airplane mode, and
+  process death do not lose a result. `400/404/409` drops a task the tracker no
+  longer owns; `403` keeps it for the next registration.
+- **Battery policy:** default OFF for testing. When enabled, claims pause below
+  the chosen threshold (5–50%, default 20%) while unplugged; heartbeats continue
+  with status `PAUSED`.
+- **History:** last 20 tasks show job type, result hash, `VERIFIED`/`NNAPI`/
+  `CPU`/`LEGACY`/`REJECTED`/`REFUSED`/`ERROR`, and latency.
 
-## NPU detection
+## Build and test
+
+Requirements: JDK 17, Android SDK 35, Gradle 8.7 (wrapper included). The Android
+SDK path is read from `local.properties` (`sdk.dir=/opt/android-sdk` on this
+build host).
+
+```bash
+export ANDROID_HOME=/opt/android-sdk
+./gradlew test
+./gradlew assembleDebug
+```
+
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The JVM tests
+cover the published kernel vectors, wraparound, edge dimensions, serialization,
+cancellation, and the benchmark reference. TFLite/NNAPI execution requires a
+device (or emulator with NNAPI); the JVM tests intentionally do not fake it.
+
+## NPU detection (best-effort)
 
 The detector fingerprints the SoC and probes known NPU driver paths:
 
@@ -84,11 +169,13 @@ The detector fingerprints the SoC and probes known NPU driver paths:
 | Generic | NNAPI (Android 8.1+) |
 
 Detection is best-effort. A positive result means the phone exposes an NPU
-surface, not that a model has been executed on it.
+surface, not that a model has been executed on it. See
+[`docs/DEVICE_MATRIX.md`](docs/DEVICE_MATRIX.md) and
+[`docs/INFERENCE.md`](docs/INFERENCE.md).
 
 ## Security
 
-- No treasury seeds, mnemonics, or private keys on the phone.
+- No treasury seeds, mnemonics, private keys, or chain keys on the phone.
 - The worker token is per-install; registration is bound to a device secret.
 - Payout addresses must be valid SS58 (prefix 42).
 - The app does not sign payouts. The tracker prepares a batch; the pool owner
@@ -100,13 +187,17 @@ See [`SECURITY.md`](SECURITY.md).
 ## Repository layout
 
 ```
-app/                 Android app (Kotlin, Jetpack Compose)
+app/                     Android app (Kotlin, Jetpack Compose)
+  src/main/assets/       TFLite model, ImageNet labels, fixed test image
   src/main/java/com/batchdaddy/
-    net/             REST client for the BatchDaddy tracker
-    npu/             NPU detection
-    ui/              Compose UI
-    worker/          Foreground worker service
-docs/                Protocol and architecture notes
+    compute/             MATMUL_I32 kernel, f32 benchmark, legacy XOR
+    inference/           TFLite + NNAPI runner and device reporting
+    net/                 REST client for the BatchDaddy tracker
+    npu/                 NPU detection
+    ui/                  Compose UI
+    worker/              Foreground service, task runner, outbox, history
+  src/test/              JVM kernel/benchmark tests
+docs/                    Protocol, architecture, device matrix, inference notes
 ```
 
 ## Related

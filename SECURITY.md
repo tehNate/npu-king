@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-NPU King is supported on the current `master` branch and the latest `v0.3.x`
+NPU King is supported on the current `master` branch and the latest `v0.5.x`
 release. Older beta APKs are not supported.
 
 ## Reporting a vulnerability
@@ -37,7 +37,11 @@ SharedPreferences. It never stores a chain key.
 - Worker calls require the per-install API token.
 - Payout addresses are SS58-validated (prefix 42).
 - The app warns on plain HTTP. Use HTTPS for real payout addresses.
-- The beta compute path is a labelled stub and is not a proof of NPU inference.
+- The verified compute path uploads only a deterministic SHA-256 and dimensions,
+  never a chain key or wallet secret. The TFLite model and test image are
+  bundled; inference does not upload the image.
+- NNAPI is a delegate path, not proof of NPU execution. Inference results keep
+  `npu_claimed=false`; a CPU fallback is reported as `delegate=cpu`.
 
 ## Release integrity
 

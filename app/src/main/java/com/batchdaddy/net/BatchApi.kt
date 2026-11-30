@@ -28,9 +28,27 @@ data class RemoteTask(
     val payloadB64: String,
     val inputB64: String,
     val timeoutS: Int,
+    /** Optional hint from the tracker ("MATMUL_I32", "INFERENCE", "CUSTOM"). */
+    val jobType: String = "",
 )
 
 data class WorkerStats(val pendingBatch: Double, val uptimeSeconds: Double, val online: Boolean)
+
+/**
+ * Acknowledgement for `POST /api/worker/result`.
+ *
+ * The live tracker verifies MATMUL_I32 against the payload's dimensions/seed and
+ * returns `verified` + `verification_error`; old trackers omit those fields, so
+ * [verified] is nullable (absent = not reported, not "false").
+ */
+data class ResultAck(
+    val received: Boolean,
+    val jobComplete: Boolean,
+    val verified: Boolean?,
+    val resultSha256: String,
+    val verificationError: String,
+    val raw: JSONObject? = null,
+)
 
 /**
  * REST client for the BatchDaddy tracker (batch.cocoio.cc or a local URL).
@@ -171,6 +189,7 @@ class BatchApi(baseUrl: String) {
             payloadB64 = task.optString("payload_b64"),
             inputB64 = task.optString("input_b64"),
             timeoutS = task.optInt("timeout_s", 300),
+            jobType = task.optString("job_type").ifBlank { task.optString("type") },
         )
     }
 
@@ -182,7 +201,8 @@ class BatchApi(baseUrl: String) {
         dataB64: String,
         computeTimeMs: Double,
         error: String = "",
-    ) {
+        resultSha256: String = "",
+    ): ResultAck {
         val body = JSONObject()
             .put("worker_id", workerId)
             .put("token", token)
@@ -191,7 +211,22 @@ class BatchApi(baseUrl: String) {
             .put("data_b64", dataB64)
             .put("compute_time_ms", computeTimeMs)
             .put("error", error)
-        post("/api/worker/result", body)
+            // Informational mirror of the hash inside data_b64. The tracker's
+            // ResultIn model ignores unknown fields, so older trackers are safe.
+            .put("result_sha256", resultSha256)
+        val out = post("/api/worker/result", body)
+        // Treat explicit JSON null as absent. org.json's optString would turn
+        // JSONObject.NULL into the literal string "null" and a null `verified`
+        // into false, which would falsely mark an unverified job as rejected.
+        val verified = out.opt("verified").let { if (it is Boolean) it else null }
+        return ResultAck(
+            received = out.optBoolean("received", false),
+            jobComplete = out.optBoolean("job_complete", false),
+            verified = verified,
+            resultSha256 = out.optString("result_sha256").takeUnless { it == "null" }.orEmpty(),
+            verificationError = out.optString("verification_error").takeUnless { it == "null" }.orEmpty(),
+            raw = out,
+        )
     }
 
     fun worker(workerId: String): WorkerStats {

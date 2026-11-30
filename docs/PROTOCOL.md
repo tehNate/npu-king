@@ -1,4 +1,4 @@
-# NPU King — BatchDaddy worker protocol
+# NPU King — BatchDaddy worker protocol (0.5.0)
 
 The canonical API reference is in the BatchDaddy repo:
 [`docs/API.md`](https://github.com/tehNate/batch-daddy/blob/master/docs/API.md).
@@ -45,12 +45,13 @@ registration but required before rewards accrue.
 }
 ```
 
-The tracker verifies the worker token and the SS58 address. The membership is
-idempotent. Blank slug = platform BATCH pool.
+The tracker verifies the worker token and the SS58 address. Membership is
+idempotent. Blank slug = platform dev pool. Fresh 0.5.0 installs default the
+slug to `batchdaddy-mainnet`; a previously saved value (including blank) wins.
 
 ## 3. Heartbeat
 
-`POST /api/worker/heartbeat` every 30 seconds.
+`POST /api/worker/heartbeat` every 30 seconds, from an independent coroutine:
 
 ```json
 {
@@ -65,6 +66,9 @@ idempotent. Blank slug = platform BATCH pool.
 }
 ```
 
+`status` is `IDLE`, `WORKING`, or `PAUSED` (low-battery policy). The heartbeat
+keeps running during long compute, so the worker is not marked offline.
+
 ## 4. Pull a task
 
 `POST /api/worker/next-task` every 5 seconds.
@@ -73,7 +77,67 @@ idempotent. Blank slug = platform BATCH pool.
 { "worker_id": "a1b2c3d4", "token": "...", "max_tasks": 1 }
 ```
 
-Response: `{ "task": { ... } }` or `{ "task": null }`.
+Response:
+
+```json
+{
+  "task": {
+    "job_id": "abc123",
+    "task_id": "abc123-0",
+    "job_type": "MATMUL_I32",
+    "payload_b64": "...",
+    "input_b64": "",
+    "timeout_s": 300,
+    "priority": 50
+  }
+}
+```
+
+`job_type` selects the path. If an older tracker omits it, the app inspects the
+payload JSON; anything unknown falls back to legacy XOR.
+
+### 4.1 `MATMUL_I32`
+
+Payload is base64 of UTF-8 JSON:
+
+```json
+{"m":8,"n":8,"k":8,"seed":1234}
+```
+
+Frozen algorithm (must match the Python tracker verifier):
+
+1. `x = seed & 0xffffffff`; if `x == 0`, `x = 0x12345678`.
+2. xorshift32: `x ^= (x << 13) & 0xffffffff; x ^= x >> 17; x ^= (x << 5) & 0xffffffff; x &= 0xffffffff`.
+3. Generate A (`m*k`) then B (`k*n`), row-major, reinterpret as signed Int32.
+4. `C = A*B` with Int32 wraparound.
+5. Serialize C row-major as unsigned 32-bit little-endian; SHA-256 those bytes.
+
+Result `data_b64` is base64 of **only** this JSON (no matrix):
+
+```json
+{"sha256":"<hex>","m":8,"n":8,"k":8,"compute_ms":2.41}
+```
+
+Published KAT: `m=n=k=8, seed=1234` →
+`85fcdc39515470ab8c0a78718344741e7b2f0a4ce99a365931fa1c5f51fe3bb3`.
+
+Dimensions are limited to 1..2048 and `m*n*k <= 300,000,000` per task.
+The kernel checks cancellation every 16 output rows so `timeout_s` is enforced.
+
+### 4.2 `INFERENCE`
+
+Payload JSON: `{"model":"...","image":"...","expected_top1":934}`.
+Only the bundled model/image aliases are accepted. See
+[`INFERENCE.md`](INFERENCE.md) for the full result schema.
+
+The result reports `delegate=nnapi|cpu`, `nnapi_available`, latency, top1,
+top5, expected/match, `soc_manufacturer`, `soc_model`, `hardware`, Android
+version/API, and `npu_claimed=false`. `delegate=nnapi` is not an NPU claim.
+
+### 4.3 Anything else
+
+Legacy 0.3.x XOR of `input_b64` with `payload_b64`, raw output bytes. Kept so
+old CUSTOM_BINARY jobs keep completing.
 
 ## 5. Post a result
 
@@ -87,12 +151,39 @@ Response: `{ "task": { ... } }` or `{ "task": null }`.
   "task_id": "abc123-0",
   "data_b64": "...",
   "compute_time_ms": 42.5,
-  "error": ""
+  "error": "",
+  "result_sha256": "..."
 }
 ```
 
-## Retry rules
+`result_sha256` is an informational mirror; the tracker verifies the hash inside
+`data_b64` for MATMUL_I32.
 
-- `403`/`404`: clear the worker token, re-register.
-- `409`: clear device id/secret, re-register.
-- Other errors: keep running, show ERROR, retry after 15 s.
+Response:
+
+```json
+{
+  "received": true,
+  "job_complete": false,
+  "verified": true,
+  "result_sha256": "...",
+  "verification_error": ""
+}
+```
+
+Older trackers may omit `verified`/`verification_error`; the app treats absent as
+“not reported”. A MATMUL_I32 response with `verified=false` or a non-empty
+`verification_error` is shown as `REJECTED` in the task history and notification;
+the tracker marks the task FAILED.
+
+## Retry and durability rules
+
+- Results are written to a durable outbox **before** the first POST and removed
+  only after an acknowledgement. Airplane mode, process death, and token
+  rotation do not lose a computed result.
+- `403`: keep the result, clear the worker token, re-register, retry.
+- `400` / `404` / `409`: the task is no longer ours; drop the record and show
+  `REFUSED` in history.
+- Network error: keep the record and retry on the next poll cycle.
+- A task that exceeds `timeout_s` posts an error result so the tracker can
+  requeue/mark it FAILED.

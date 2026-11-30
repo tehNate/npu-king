@@ -11,15 +11,24 @@ android {
         applicationId = "com.batchdaddy"
         minSdk = 26  // Android 8+ for NNAPI
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.5.0"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
+    }
+
+    androidResources {
+        // Keep the TFLite model uncompressed so NNAPI and the interpreter can
+        // read it without an unpack step.
+        noCompress += "tflite"
     }
 
     compileOptions {
@@ -57,4 +66,11 @@ dependencies {
 
     // coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // TFLite + NNAPI delegate. 2.16.1 is the last 2.16.x release and includes
+    // the NnApiDelegate.Options.setUseNnapiCpu toggle used for honest fallback.
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+    // JVM tests for the deterministic kernel and benchmark.
+    testImplementation("junit:junit:4.13.2")
 }

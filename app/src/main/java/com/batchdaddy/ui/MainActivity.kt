@@ -23,15 +23,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.batchdaddy.DEFAULT_COMPANY_SLUG
 import com.batchdaddy.Prefs
+import com.batchdaddy.compute.Benchmark
+import com.batchdaddy.compute.BenchmarkResult
+import com.batchdaddy.inference.InferenceComparison
+import com.batchdaddy.inference.InferenceResult
+import com.batchdaddy.inference.InferenceRunner
 import com.batchdaddy.net.BatchApi
 import com.batchdaddy.npu.NpuDetector
 import com.batchdaddy.npu.NpuInfo
+import com.batchdaddy.worker.HistoryEntry
+import com.batchdaddy.worker.TaskHistory
 import com.batchdaddy.worker.WorkerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -43,6 +52,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+
+        // Debug/test hook for emulator and device-farm automation. A normal
+        // launch has no extras and ignores this block.
+        intent?.getStringExtra("server_url")?.takeIf { it.isNotBlank() }?.let { prefs.serverUrl = it }
+        intent?.getStringExtra("company_slug")?.takeIf { it.isNotBlank() }?.let { prefs.companySlug = it }
+        intent?.getStringExtra("payout_address")?.takeIf { it.isNotBlank() }?.let { prefs.payoutAddress = it }
+        val autoStart = intent?.getBooleanExtra("autostart", false) == true
+        if (autoStart) prefs.mode = "connect"
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -62,6 +79,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        if (autoStart) startWorker()
     }
 
     private fun startWorker() {
@@ -94,6 +112,7 @@ fun NpuKingScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val taskHistory = remember { TaskHistory(context) }
 
     var mode by remember { mutableStateOf(prefs.mode) }
     var serverUrl by remember { mutableStateOf(prefs.serverUrl) }
@@ -106,9 +125,18 @@ fun NpuKingScreen(
     var pending by remember { mutableStateOf(prefs.pendingBatch) }
     var uptime by remember { mutableStateOf(prefs.uptimeSeconds) }
     var lastTask by remember { mutableStateOf(prefs.lastTask) }
+    var pendingResults by remember { mutableStateOf(prefs.pendingResults) }
+    var batteryPolicy by remember { mutableStateOf(prefs.batteryPolicy) }
+    var batteryThreshold by remember { mutableStateOf(prefs.batteryThreshold.toFloat()) }
+    var history by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     var testResult by remember { mutableStateOf("") }
     var probeInfo by remember { mutableStateOf(npuInfo) }
+    var benchmark by remember { mutableStateOf<BenchmarkResult?>(null) }
+    var benchmarkRunning by remember { mutableStateOf(false) }
+    var benchmarkError by remember { mutableStateOf("") }
+    var inferenceReport by remember { mutableStateOf("") }
+    var inferenceRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -119,6 +147,9 @@ fun NpuKingScreen(
             pending = prefs.pendingBatch
             uptime = prefs.uptimeSeconds
             lastTask = prefs.lastTask
+            pendingResults = prefs.pendingResults
+            batteryPolicy = prefs.batteryPolicy
+            history = taskHistory.list()
             if (workerId.isNotBlank() && prefs.mode == "connect") {
                 try {
                     val stats = withContext(Dispatchers.IO) {
@@ -143,7 +174,7 @@ fun NpuKingScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("NPU King", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Gold)
-        Text("Android NPU compute client", fontSize = 12.sp, color = Dim)
+        Text("Verified compute + TFLite/NNAPI worker", fontSize = 12.sp, color = Dim)
         Spacer(Modifier.height(16.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -189,6 +220,7 @@ fun NpuKingScreen(
                 pending = pending,
                 uptime = uptime,
                 lastTask = lastTask,
+                pendingResults = pendingResults,
             )
 
             Spacer(Modifier.height(14.dp))
@@ -214,7 +246,7 @@ fun NpuKingScreen(
                         value = companySlug,
                         onValueChange = { companySlug = it.trim().lowercase() },
                         label = { Text("Company pool (optional)") },
-                        placeholder = { Text("acme — blank = platform BATCH pool") },
+                        placeholder = { Text("$DEFAULT_COMPANY_SLUG — blank = platform dev pool") },
                         enabled = !running,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
@@ -237,7 +269,7 @@ fun NpuKingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "Rewards are paid in the pool's coin to this address.",
+                            "Rewards are paid in BATCH to this address.",
                             fontSize = 11.sp,
                             color = Dim,
                             modifier = Modifier.weight(1f).padding(top = 6.dp),
@@ -260,7 +292,11 @@ fun NpuKingScreen(
                         ) { Text("Test") }
                     }
                     if (testResult.isNotBlank()) {
-                        Text(testResult, color = if (testResult.startsWith("Reachable")) Green else Dim, fontSize = 11.sp)
+                        Text(
+                            testResult,
+                            color = if (testResult.startsWith("Reachable")) Green else Dim,
+                            fontSize = 11.sp,
+                        )
                     }
                     if (serverUrl.trim().startsWith("http://")) {
                         Text(
@@ -275,6 +311,21 @@ fun NpuKingScreen(
                     }
                 }
             }
+
+            Spacer(Modifier.height(14.dp))
+
+            BatteryPolicyCard(
+                enabled = batteryPolicy,
+                threshold = batteryThreshold,
+                onEnabledChange = {
+                    batteryPolicy = it
+                    prefs.batteryPolicy = it
+                },
+                onThresholdChange = {
+                    batteryThreshold = it
+                    prefs.batteryThreshold = it.toInt()
+                },
+            )
 
             Spacer(Modifier.height(14.dp))
 
@@ -321,13 +372,64 @@ fun NpuKingScreen(
 
         Spacer(Modifier.height(14.dp))
 
+        ComputePanel(
+            benchmark = benchmark,
+            benchmarkRunning = benchmarkRunning,
+            benchmarkError = benchmarkError,
+            inferenceReport = inferenceReport,
+            inferenceRunning = inferenceRunning,
+            onBenchmark = {
+                benchmarkRunning = true
+                benchmarkError = ""
+                scope.launch {
+                    try {
+                        benchmark = withContext(Dispatchers.Default) { Benchmark.run() }
+                    } catch (e: Exception) {
+                        benchmark = null
+                        benchmarkError = "Benchmark failed: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                    benchmarkRunning = false
+                }
+            },
+            onInference = {
+                inferenceRunning = true
+                inferenceReport = "Running NNAPI and CPU passes…"
+                scope.launch {
+                    inferenceReport = try {
+                        val comparison = withContext(Dispatchers.Default) {
+                            InferenceRunner(context).compare()
+                        }
+                        formatInferenceReport(comparison)
+                    } catch (e: Exception) {
+                        "Inference failed: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                    inferenceRunning = false
+                }
+            },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
         NpuCard(probeInfo)
         Spacer(Modifier.height(14.dp))
         DeviceCard()
 
+        if (mode == "connect") {
+            Spacer(Modifier.height(14.dp))
+            HistoryCard(
+                entries = history,
+                onClear = {
+                    taskHistory.clear()
+                    history = emptyList()
+                },
+            )
+        }
+
         Spacer(Modifier.height(16.dp))
         Text(
-            "Beta: compute is a test stub (no real NPU inference yet). " +
+            "0.5.0: deterministic int32 matmul (verifiable hash), TFLite MobileNet with an " +
+                "NNAPI attempt and honest CPU fallback, durable result outbox and battery policy. " +
+                "delegate=nnapi means the Android NNAPI path was used, not that an NPU executed the model. " +
                 "BATCH and company coins are CoCo assets; payouts are signed by the pool owner, not by this phone.",
             fontSize = 11.sp,
             color = Dim,
@@ -347,8 +449,9 @@ private fun StandalonePanel(npuInfo: NpuInfo, onProbe: () -> Unit) {
             Text("Standalone", fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(6.dp))
             Text(
-                "No tracker connection. Use this mode to inspect the phone's NPU profile. " +
-                    "Switch to Connect when you want to work in a BatchDaddy pool.",
+                "No tracker connection. Inspect the NPU profile, run the 256³ f32 benchmark, " +
+                    "and exercise the bundled TFLite model with NNAPI + CPU. Switch to Connect " +
+                    "when you want to work in a BatchDaddy pool.",
                 fontSize = 12.sp,
                 color = Dim,
             )
@@ -371,6 +474,47 @@ private fun StandalonePanel(npuInfo: NpuInfo, onProbe: () -> Unit) {
 }
 
 @Composable
+private fun BatteryPolicyCard(
+    enabled: Boolean,
+    threshold: Float,
+    onEnabledChange: (Boolean) -> Unit,
+    onThresholdChange: (Float) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Battery policy", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(
+                        "Pause new claims below ${threshold.toInt()}% when not charging. " +
+                            "Heartbeats continue as PAUSED. Off by default for testing.",
+                        fontSize = 11.sp,
+                        color = Dim,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            }
+            if (enabled) {
+                Spacer(Modifier.height(8.dp))
+                Slider(
+                    value = threshold,
+                    onValueChange = onThresholdChange,
+                    valueRange = 5f..50f,
+                    steps = 8,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatusCard(
     state: String,
     status: String,
@@ -378,6 +522,7 @@ private fun StatusCard(
     pending: Double,
     uptime: Double,
     lastTask: String,
+    pendingResults: Int,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -394,6 +539,7 @@ private fun StatusCard(
                     state,
                     color = when (state) {
                         "ONLINE", "WORKING" -> Green
+                        "PAUSED" -> Gold
                         "ERROR" -> Red
                         else -> Dim
                     },
@@ -407,6 +553,170 @@ private fun StatusCard(
             InfoRow("Pending rewards", formatAmount(pending), Gold)
             InfoRow("Phone uptime", formatUptime(uptime))
             InfoRow("Last task", lastTask.ifBlank { "—" })
+            InfoRow(
+                "Queued results",
+                pendingResults.toString(),
+                if (pendingResults > 0) Gold else Color(0xFFE6EDF3),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComputePanel(
+    benchmark: BenchmarkResult?,
+    benchmarkRunning: Boolean,
+    benchmarkError: String,
+    inferenceReport: String,
+    inferenceRunning: Boolean,
+    onBenchmark: () -> Unit,
+    onInference: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Verified compute", fontWeight = FontWeight.Bold, color = Color.White)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "256×256×256 f32 matmul, warmup + 3 timed runs. Separate from the " +
+                    "deterministic MATMUL_I32 task, which uploads only a SHA-256.",
+                fontSize = 11.sp,
+                color = Dim,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onBenchmark,
+                enabled = !benchmarkRunning,
+                colors = ButtonDefaults.buttonColors(containerColor = Gold),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    if (benchmarkRunning) "BENCHMARKING…" else "RUN 256³ BENCHMARK",
+                    color = Color.Black,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (benchmarkError.isNotBlank()) {
+                Text(
+                    benchmarkError,
+                    color = Red,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            benchmark?.let { result ->
+                Spacer(Modifier.height(8.dp))
+                InfoRow("Best run", formatMs(result.bestMs), Color(0xFFE6EDF3), mono = true)
+                InfoRow("Median", formatMs(result.medianMs), Color(0xFFE6EDF3), mono = true)
+                InfoRow("Throughput", String.format(Locale.US, "%.3f GFLOPS", result.gflops), Green)
+                InfoRow(
+                    "Device score",
+                    "${result.deviceScore} · ${result.threads} threads",
+                    Gold,
+                )
+                InfoRow(
+                    "Timed runs",
+                    result.runMs.joinToString(", ") { String.format(Locale.US, "%.1f", it) } + " ms",
+                    mono = true,
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(color = Color(0xFF30363D))
+            Spacer(Modifier.height(12.dp))
+
+            Text("TFLite inference", fontWeight = FontWeight.Bold, color = Color.White)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "MobileNetV1 0.25 224 quantized + fixed burger test image (expected top1 " +
+                    "934 cheeseburger). Runs a CPU baseline, then an NNAPI attempt on API 27+. " +
+                    "Unsupported ops still run on CPU; NNAPI is not a promise of NPU use.",
+                fontSize = 11.sp,
+                color = Dim,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onInference,
+                enabled = !inferenceRunning,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6FEB)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    if (inferenceRunning) "RUNNING INFERENCE…" else "RUN NNAPI + CPU TEST",
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (inferenceReport.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    inferenceReport,
+                    fontSize = 11.sp,
+                    color = Color(0xFFE6EDF3),
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryCard(entries: List<HistoryEntry>, onClear: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Task history (last 20)", fontWeight = FontWeight.Bold, color = Color.White)
+                TextButton(onClick = onClear) { Text("Clear", fontSize = 11.sp) }
+            }
+            if (entries.isEmpty()) {
+                Text("No tasks yet.", fontSize = 12.sp, color = Dim)
+            } else {
+                entries.take(20).forEachIndexed { index, entry ->
+                    if (index > 0) HorizontalDivider(color = Color(0xFF21262D))
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "${entry.jobType} · ${entry.kind}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = kindColor(entry.kind),
+                            )
+                            Text(
+                                formatMs(entry.latencyMs),
+                                fontSize = 11.sp,
+                                color = Dim,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Text(
+                            "${entry.taskId.take(24)} · ${entry.resultSha256.take(12).ifBlank { "no hash" }}",
+                            fontSize = 10.sp,
+                            color = Dim,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        if (entry.detail.isNotBlank()) {
+                            Text(
+                                entry.detail,
+                                fontSize = 10.sp,
+                                color = Dim,
+                                modifier = Modifier.padding(top = 1.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -428,7 +738,7 @@ private fun NpuCard(npuInfo: NpuInfo) {
             InfoRow("Max memory", "${npuInfo.maxMemoryMB.toInt()} MB")
             InfoRow(
                 "Available",
-                if (npuInfo.available) "YES" else "NO",
+                if (npuInfo.available) "YES (surface)" else "NO",
                 if (npuInfo.available) Green else Red,
             )
         }
@@ -447,10 +757,48 @@ private fun DeviceCard() {
             InfoRow("Model", "${Build.MANUFACTURER} ${Build.MODEL}")
             InfoRow("Android", Build.VERSION.RELEASE)
             InfoRow("API level", "${Build.VERSION.SDK_INT}")
-            InfoRow("App", "0.3.0")
+            InfoRow("App", "0.5.0")
             InfoRow("Package", "com.batchdaddy")
         }
     }
+}
+
+private fun formatInferenceReport(comparison: InferenceComparison): String {
+    val sb = StringBuilder()
+    val nnapi = comparison.nnapi
+    sb.append("CPU baseline:\n")
+    sb.append(indent(comparison.cpu.summary()))
+    sb.append("\n\nNNAPI attempt:\n")
+    if (nnapi == null) {
+        sb.append("  unavailable")
+        if (comparison.nnapiError.isNotBlank()) sb.append(": ${comparison.nnapiError.take(160)}")
+    } else {
+        sb.append(indent(nnapi.summary()))
+        if (nnapi.delegate == "cpu" && nnapi.nnapiAttempted) {
+            sb.append("\n  fell back to CPU; no NPU claim")
+        }
+        val nn = nnapi.top1?.index
+        val cpu = comparison.cpu.top1?.index
+        if (nn != null && cpu != null) {
+            sb.append("\n  top1 agreement: ${if (nn == cpu) "yes" else "NO ($nn vs $cpu)"}")
+        }
+        sb.append("\n  info: ${formatDeviceLine(nnapi)}")
+    }
+    return sb.toString()
+}
+
+private fun formatDeviceLine(result: InferenceResult): String =
+    "${result.device.socManufacturer} ${result.device.socModel} · hw ${result.device.hardware} · " +
+        "Android ${result.device.androidVersion} (API ${result.device.apiLevel}) · " +
+        "nnapi_available=${result.nnapiAvailable}"
+
+private fun indent(text: String): String =
+    text.lineSequence().joinToString("\n") { "  $it" }
+
+private fun kindColor(kind: String): Color = when (kind) {
+    "VERIFIED", "NNAPI", "CPU", "LEGACY" -> Green
+    "REJECTED", "ERROR", "REFUSED" -> Red
+    else -> Dim
 }
 
 private fun looksLikeSs58(value: String): Boolean {
@@ -482,7 +830,7 @@ private fun InfoRow(
     }
 }
 
-private fun formatAmount(value: Double): String = String.format("%.4f", value)
+private fun formatAmount(value: Double): String = String.format(Locale.US, "%.4f", value)
 
 private fun formatUptime(seconds: Double): String {
     val total = seconds.toLong().coerceAtLeast(0)
@@ -490,3 +838,5 @@ private fun formatUptime(seconds: Double): String {
     val m = (total % 3600) / 60
     return if (h > 0) "${h}h ${m}m" else "${m}m"
 }
+
+private fun formatMs(value: Double): String = String.format(Locale.US, "%.1f ms", value)
