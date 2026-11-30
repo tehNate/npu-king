@@ -97,7 +97,7 @@ Verify each unit with the on-device test card before trusting its score.
 
 | Device / SoC | NPU surface | 0.5.0 path | Expected reporting |
 |---|---|---|---|
-| Samsung Galaxy A55 (Exynos 1480, `s5e8845`) | Exynos NPU, vendor-private | TFLite + NNAPI attempt; CPU fallback | `soc_model=s5e8845`; delegate is `nnapi` only if the NNAPI driver accepts the model, otherwise `cpu`. Do not assume the Exynos NPU ran. |
+| Samsung Galaxy A55 (Exynos 1480, `s5e8845`) | Exynos NPU, vendor-private | TFLite + NNAPI attempt; CPU fallback | `soc_model=s5e8845`; delegate is `nnapi` only if the delegate attached and did not report errors, otherwise `cpu`. Do not assume the Exynos NPU ran. |
 | MediaTek Dimensity 6000 / 7000 (`mt6835`, `mt6877`, …) | MediaTek APU/NeuroPilot; vendor SDK, not the same as stock NNAPI | TFLite + NNAPI attempt; CPU fallback | Often `delegate=cpu` or partial NNAPI; report `soc_model` from `Build.SOC_MODEL` on API 31+. |
 | MediaTek Dimensity 8000 / 9000 (`mt6895`, `mt6983`, `mt6989`, …) | MediaTek APU; vendor SDK | TFLite + NNAPI attempt; CPU fallback | NNAPI acceptance varies by OEM/driver; use the on-device card, never infer NPU use from the model name. |
 | High-end Snapdragon 8-series (`sm8450`, `sm8550`, `sm8650`, …) | Hexagon NPU via QNN; some OEMs expose NNAPI drivers | TFLite + NNAPI attempt; CPU fallback | NNAPI may delegate; QNN SDK is not bundled. `soc_manufacturer=Qualcomm` on API 31+, hardware fallback below. |
