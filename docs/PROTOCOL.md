@@ -151,13 +151,12 @@ old CUSTOM_BINARY jobs keep completing.
   "task_id": "abc123-0",
   "data_b64": "...",
   "compute_time_ms": 42.5,
-  "error": "",
-  "result_sha256": "..."
+  "error": ""
 }
 ```
 
-`result_sha256` is an informational mirror; the tracker verifies the hash inside
-`data_b64` for MATMUL_I32.
+For MATMUL_I32 the tracker verifies the `sha256` inside `data_b64` against the
+payload dimensions/seed.
 
 Response:
 

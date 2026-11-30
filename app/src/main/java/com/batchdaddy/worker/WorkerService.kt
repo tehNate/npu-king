@@ -186,6 +186,10 @@ class WorkerService : Service() {
                     prefs.clearWorker()
                     prefs.deviceId = ""
                     prefs.deviceSecret = ""
+                    // A new install identity cannot post the old worker's
+                    // results; dropping them avoids a permanently stuck outbox.
+                    outbox.clear()
+                    prefs.pendingResults = 0
                 }
                 fail(e.message ?: "API error ${e.status}")
                 delay(if (e.status == 403 || e.status == 404 || e.status == 409) 2_000L else 15_000L)

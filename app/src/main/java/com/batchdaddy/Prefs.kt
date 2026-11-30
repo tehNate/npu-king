@@ -35,11 +35,22 @@ class Prefs(context: Context) {
 
     /**
      * A saved slug always wins, including an explicitly blank value for the
-     * platform pool. A fresh install starts on the mainnet test company; older
-     * installs that already wrote the key keep their previous behaviour.
+     * platform pool. A truly fresh install (no legacy identity/settings keys)
+     * starts on the mainnet test company, and that default is persisted once so
+     * a later settings write cannot silently drop it. Installations upgrading
+     * from 0.2.x/0.3.x keep their previous behaviour.
      */
     var companySlug: String
-        get() = sp.getString("company_slug", DEFAULT_COMPANY_SLUG) ?: DEFAULT_COMPANY_SLUG
+        get() {
+            if (sp.contains("company_slug")) {
+                return sp.getString("company_slug", "") ?: ""
+            }
+            val freshInstall = !sp.contains("mode") && !sp.contains("server_url") &&
+                !sp.contains("worker_id") && !sp.contains("device_id")
+            val value = if (freshInstall) DEFAULT_COMPANY_SLUG else ""
+            if (freshInstall) sp.edit().putString("company_slug", value).apply()
+            return value
+        }
         set(value) = sp.edit().putString("company_slug", value.trim().lowercase()).apply()
 
     var payoutAddress: String

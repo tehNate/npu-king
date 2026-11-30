@@ -100,6 +100,7 @@ Worker result (`data_b64` = base64 of this JSON):
   "nnapi_attempted": true,
   "nnapi_used": true,
   "nnapi_errno": 0,
+  "nnapi_cpu_fallback_disabled": true,
   "fallback_reason": "",
   "npu_claimed": false,
   "latency_ms": 14.2,

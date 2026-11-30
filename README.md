@@ -15,7 +15,7 @@ Android phones, reports what actually ran, and connects to a
 | Capability | 0.5.0 behaviour |
 |---|---|
 | Verified compute | `MATMUL_I32`: deterministic xorshift32 operands, int32 matmul with wraparound, little-endian C serialization, SHA-256. Uploads only `{sha256,m,n,k,compute_ms}`. |
-| Benchmark | Standalone 256×256×256 f32 matmul, warmup + 3 timed runs, best/median ms, GFLOPS, device score, thread count. |
+| Benchmark | Standalone 256×256×256 f32 matmul, warmup + 3 timed runs, best/median ms, GFLOPS, device score (`round(GFLOPS × 100)`), thread count. |
 | Legacy jobs | Unknown/CUSTOM_BINARY jobs still run the 0.3.x XOR path, byte-for-byte. |
 | TFLite | Bundled MobileNetV1 0.25 224 quantized model + fixed burger test image + ImageNet labels. |
 | NNAPI | Tries `NnApiDelegate` on API 27+, disables the NNAPI reference CPU device on API 29+, falls back to a fresh CPU interpreter on any failure. |

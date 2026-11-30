@@ -187,8 +187,17 @@ class ResultOutbox(context: Context) {
                     dataB64 = record.dataB64,
                     computeTimeMs = record.computeTimeMs,
                     error = record.error,
-                    resultSha256 = record.resultSha256,
                 )
+                if (!ack.received) {
+                    lastError = "Tracker returned received=false"
+                    keep.put(record.withAttempt().json())
+                    index++
+                    while (index < array.length()) {
+                        array.optJSONObject(index)?.let { keep.put(it) }
+                        index++
+                    }
+                    break
+                }
                 acks[record.taskId] = ack
                 posted++
                 index++

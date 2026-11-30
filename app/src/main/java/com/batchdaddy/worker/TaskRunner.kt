@@ -156,7 +156,7 @@ class TaskRunner(private val context: Context) {
         val runner = InferenceRunner(context)
         val model = json.optString("model", InferenceRunner.DEFAULT_MODEL)
         val image = json.optString("image", InferenceRunner.DEFAULT_IMAGE)
-        val expected = parseExpected(json)
+        val expected = parseExpected(json, runner)
         if (!isActive()) throw CancellationException("task cancelled")
 
         val result: InferenceResult = runner.run(
@@ -204,7 +204,7 @@ class TaskRunner(private val context: Context) {
 
     private data class Expected(val index: Int?, val label: String?)
 
-    private fun parseExpected(json: JSONObject): Expected {
+    private fun parseExpected(json: JSONObject, runner: InferenceRunner): Expected {
         if (!json.has("expected_top1") || json.isNull("expected_top1")) {
             return Expected(null, null)
         }
@@ -216,7 +216,7 @@ class TaskRunner(private val context: Context) {
                 if (numeric != null) {
                     Expected(numeric, null)
                 } else {
-                    Expected(InferenceRunner(context).labelIndex(trimmed), trimmed)
+                    Expected(runner.labelIndex(trimmed), trimmed)
                 }
             }
             else -> Expected(null, null)

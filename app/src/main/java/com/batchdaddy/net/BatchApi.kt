@@ -201,7 +201,6 @@ class BatchApi(baseUrl: String) {
         dataB64: String,
         computeTimeMs: Double,
         error: String = "",
-        resultSha256: String = "",
     ): ResultAck {
         val body = JSONObject()
             .put("worker_id", workerId)
@@ -211,14 +210,15 @@ class BatchApi(baseUrl: String) {
             .put("data_b64", dataB64)
             .put("compute_time_ms", computeTimeMs)
             .put("error", error)
-            // Informational mirror of the hash inside data_b64. The tracker's
-            // ResultIn model ignores unknown fields, so older trackers are safe.
-            .put("result_sha256", resultSha256)
         val out = post("/api/worker/result", body)
         // Treat explicit JSON null as absent. org.json's optString would turn
         // JSONObject.NULL into the literal string "null" and a null `verified`
         // into false, which would falsely mark an unverified job as rejected.
-        val verified = out.opt("verified").let { if (it is Boolean) it else null }
+        val verified = when (val flag = out.opt("verified")) {
+            is Boolean -> flag
+            is Number -> flag.toInt() != 0
+            else -> null
+        }
         return ResultAck(
             received = out.optBoolean("received", false),
             jobComplete = out.optBoolean("job_complete", false),

@@ -1,7 +1,7 @@
 # Device matrix and test procedure
 
 NPU King 0.5.0 runs the same verified int32 kernel and the same bundled TFLite
-model on every Android 8.1+ phone. The NNAPI path is delegated to the OEM's
+model on every Android 8.0+ phone (API 26+; NNAPI needs API 27+). The NNAPI path is delegated to the OEM's
 Android driver; there is no per-vendor QNN/NeuroPilot SDK in this APK. Treat the
 rows below as **expected starting points**, not guarantees. The phone's own
 report is authoritative.
@@ -40,8 +40,9 @@ report is authoritative.
    - CPU baseline: latency, top1.
    - top1 agreement (expected: both #934 cheeseburger).
    - fallback reason, if any.
-5. Connect mode: confirm the default company is `batchdaddy-mainnet`, enter a
-   payout address only if rewards should accrue, and start the worker.
+5. Connect mode: confirm the default company is `batchdaddy-mainnet`, enter the
+   payout SS58 address used for this test unit (the Start button validates it),
+   and start the worker.
 6. Submit a MATMUL_I32 test job `{"m":8,"n":8,"k":8,"seed":1234}` and confirm the
    history row is `VERIFIED` with
    `85fcdc39515470ab8c0a78718344741e7b2f0a4ce99a365931fa1c5f51fe3bb3`.
