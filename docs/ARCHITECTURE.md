@@ -1,4 +1,4 @@
-# NPU King architecture (0.5.0)
+# NPU King architecture (0.5.1)
 
 NPU King is a single Android app with two modes.
 

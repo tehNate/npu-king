@@ -33,6 +33,13 @@ import com.batchdaddy.inference.InferenceRunner
 import com.batchdaddy.net.BatchApi
 import com.batchdaddy.npu.NpuDetector
 import com.batchdaddy.npu.NpuInfo
+import com.batchdaddy.report.DeviceReport
+import com.batchdaddy.report.DeviceReportInput
+import com.batchdaddy.report.ReportBenchmark
+import com.batchdaddy.report.ReportDevice
+import com.batchdaddy.report.ReportHistory
+import com.batchdaddy.report.ReportNpu
+import com.batchdaddy.report.ReportWorker
 import com.batchdaddy.worker.HistoryEntry
 import com.batchdaddy.worker.TaskHistory
 import com.batchdaddy.worker.WorkerService
@@ -40,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -137,6 +145,15 @@ fun NpuKingScreen(
     var benchmarkError by remember { mutableStateOf("") }
     var inferenceReport by remember { mutableStateOf("") }
     var inferenceRunning by remember { mutableStateOf(false) }
+    var inferenceComparison by remember { mutableStateOf<InferenceComparison?>(null) }
+    var reportStatus by remember { mutableStateOf("") }
+    val packageInfo = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
+    val appVersion = packageInfo.versionName ?: "0.5.1"
+    val appVersionCode = if (Build.VERSION.SDK_INT >= 28) {
+        packageInfo.longVersionCode
+    } else {
+        packageInfo.versionCode.toLong()
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -393,14 +410,17 @@ fun NpuKingScreen(
             },
             onInference = {
                 inferenceRunning = true
+                inferenceComparison = null
                 inferenceReport = "Running NNAPI and CPU passes…"
                 scope.launch {
                     inferenceReport = try {
                         val comparison = withContext(Dispatchers.Default) {
                             InferenceRunner(context).compare()
                         }
+                        inferenceComparison = comparison
                         formatInferenceReport(comparison)
                     } catch (e: Exception) {
+                        inferenceComparison = null
                         "Inference failed: ${e.message ?: e.javaClass.simpleName}"
                     }
                     inferenceRunning = false
@@ -412,7 +432,106 @@ fun NpuKingScreen(
 
         NpuCard(probeInfo)
         Spacer(Modifier.height(14.dp))
-        DeviceCard()
+        DeviceCard(appVersion)
+        Spacer(Modifier.height(14.dp))
+        ReportCard(
+            status = reportStatus,
+            onExport = {
+                val socManufacturer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Build.SOC_MANUFACTURER.orEmpty()
+                } else {
+                    ""
+                }
+                val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Build.SOC_MODEL.orEmpty()
+                } else {
+                    ""
+                }
+                val report = DeviceReport.build(
+                    DeviceReportInput(
+                        appVersion = appVersion,
+                        appVersionCode = appVersionCode,
+                        packageName = context.packageName,
+                        device = ReportDevice(
+                            manufacturer = Build.MANUFACTURER.orEmpty(),
+                            model = Build.MODEL.orEmpty(),
+                            device = Build.DEVICE.orEmpty(),
+                            hardware = Build.HARDWARE.orEmpty(),
+                            board = Build.BOARD.orEmpty(),
+                            socManufacturer = socManufacturer,
+                            socModel = socModel,
+                            androidVersion = Build.VERSION.RELEASE.orEmpty(),
+                            apiLevel = Build.VERSION.SDK_INT,
+                        ),
+                        npu = ReportNpu(
+                            chipset = probeInfo.chipset,
+                            vendor = probeInfo.vendor,
+                            driver = probeInfo.driver,
+                            apiLevel = probeInfo.apiLevel,
+                            computeUnits = probeInfo.computeUnits,
+                            maxMemoryMB = probeInfo.maxMemoryMB,
+                            supportedOps = probeInfo.supportedOps,
+                            available = probeInfo.available,
+                        ),
+                        benchmark = benchmark?.let {
+                            ReportBenchmark(
+                                size = it.size,
+                                threads = it.threads,
+                                warmupRuns = it.warmupRuns,
+                                runMs = it.runMs,
+                                bestMs = it.bestMs,
+                                medianMs = it.medianMs,
+                                gflops = it.gflops,
+                                deviceScore = it.deviceScore,
+                                checksum = it.checksum,
+                            )
+                        },
+                        inferenceSummary = inferenceReport,
+                        inferenceNnapiJson = inferenceComparison?.nnapi?.json()?.toString(),
+                        inferenceCpuJson = inferenceComparison?.cpu?.json()?.toString(),
+                        inferenceError = inferenceComparison?.nnapiError.orEmpty(),
+                        worker = ReportWorker(
+                            mode = mode,
+                            serverUrl = serverUrl,
+                            companySlug = companySlug,
+                            workerId = workerId,
+                            running = running,
+                            state = state,
+                            status = status,
+                            pendingBatch = pending,
+                            uptimeSeconds = uptime,
+                            lastTask = lastTask,
+                            pendingResults = pendingResults,
+                            payoutAddress = payout,
+                        ),
+                        history = history.map {
+                            ReportHistory(
+                                taskId = it.taskId,
+                                jobType = it.jobType,
+                                kind = it.kind,
+                                resultSha256 = it.resultSha256,
+                                latencyMs = it.latencyMs,
+                                detail = it.detail,
+                                createdAt = it.createdAt,
+                            )
+                        },
+                    )
+                )
+                val file = File(context.filesDir, "device-report.json")
+                try {
+                    file.writeText(report)
+                    reportStatus = "Saved ${file.absolutePath}"
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "NPU King device report")
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    context.startActivity(Intent.createChooser(share, "Share NPU King device report"))
+                } catch (e: Exception) {
+                    reportStatus = "Saved ${file.absolutePath} (share failed: ${e.message ?: e.javaClass.simpleName})"
+                }
+            },
+        )
 
         if (mode == "connect") {
             Spacer(Modifier.height(14.dp))
@@ -427,7 +546,7 @@ fun NpuKingScreen(
 
         Spacer(Modifier.height(16.dp))
         Text(
-            "0.5.0: deterministic int32 matmul (verifiable hash), TFLite MobileNet with an " +
+            "0.5.1: deterministic int32 matmul (verifiable hash), TFLite MobileNet with an " +
                 "NNAPI attempt and honest CPU fallback, durable result outbox and battery policy. " +
                 "delegate=nnapi means the Android NNAPI path was used, not that an NPU executed the model. " +
                 "BATCH and company coins are CoCo assets; payouts are signed by the pool owner, not by this phone.",
@@ -746,7 +865,7 @@ private fun NpuCard(npuInfo: NpuInfo) {
 }
 
 @Composable
-private fun DeviceCard() {
+private fun DeviceCard(appVersion: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = CardBg),
@@ -757,8 +876,39 @@ private fun DeviceCard() {
             InfoRow("Model", "${Build.MANUFACTURER} ${Build.MODEL}")
             InfoRow("Android", Build.VERSION.RELEASE)
             InfoRow("API level", "${Build.VERSION.SDK_INT}")
-            InfoRow("App", "0.5.0")
+            InfoRow("App", appVersion)
             InfoRow("Package", "com.batchdaddy")
+        }
+    }
+}
+
+@Composable
+private fun ReportCard(status: String, onExport: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Device report", fontWeight = FontWeight.Bold, color = Color.White)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Saves device/NPU/benchmark/inference/task-history JSON to app storage and opens " +
+                    "the share sheet. No API token or device secret is included.",
+                fontSize = 11.sp,
+                color = Dim,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onExport,
+                colors = ButtonDefaults.buttonColors(containerColor = Gold),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("SAVE + SHARE DEVICE REPORT", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+            if (status.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(status, fontSize = 10.sp, color = Dim, fontFamily = FontFamily.Monospace)
+            }
         }
     }
 }

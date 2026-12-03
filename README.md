@@ -6,13 +6,13 @@ NPU King runs a real, deterministic compute kernel and a real TFLite model on
 Android phones, reports what actually ran, and connects to a
 [BatchDaddy](https://github.com/tehNate/batch-daddy) tracker as a compute worker.
 
-> **Status:** `0.5.0` (versionCode 6). The package ID is still
+> **Status:** `0.5.1` (versionCode 7). The package ID is still
 > `com.batchdaddy` for upgrade continuity with the 0.2.x worker. The label and
 > product are NPU King. APKs are debug-signed in the beta.
 
 ## What is implemented
 
-| Capability | 0.5.0 behaviour |
+| Capability | 0.5.1 behaviour |
 |---|---|
 | Verified compute | `MATMUL_I32`: deterministic xorshift32 operands, int32 matmul with wraparound, little-endian C serialization, SHA-256. Uploads only `{sha256,m,n,k,compute_ms}`. |
 | Benchmark | Standalone 256×256×256 f32 matmul, warmup + 3 timed runs, best/median ms, GFLOPS, device score (`round(GFLOPS × 100)`), thread count. |
@@ -21,6 +21,7 @@ Android phones, reports what actually ran, and connects to a
 | NNAPI | Tries `NnApiDelegate` on API 27+, disables the NNAPI reference CPU device on API 29+, falls back to a fresh CPU interpreter on any failure. |
 | Honest reporting | Reports `delegate=nnapi|cpu`, `nnapi_available`, `soc_manufacturer`, `soc_model`, `hardware`, Android version/API, latency, top1/top5. Never claims NPU execution. |
 | Robustness | Independent 30 s heartbeat coroutine, task `timeout_s`, durable result outbox with retry, battery/charging pause policy, last-20 task history. |
+| Device report | One-tap JSON export of SoC, NPU probe, benchmark, TFLite/NNAPI result, worker state, and task history; share sheet or `adb` pull. No tokens or secrets. |
 | Default pool | New installs default to `batchdaddy-mainnet`; a saved slug always wins (blank = platform dev pool). |
 
 ## Verified `MATMUL_I32` protocol
@@ -95,7 +96,7 @@ This build targets phones running Android 8.1+ (API 27+ for NNAPI; API 31+ for
 `SOC_MANUFACTURER`/`SOC_MODEL`). The NNAPI path is best-effort per OEM driver.
 Verify each unit with the on-device test card before trusting its score.
 
-| Device / SoC | NPU surface | 0.5.0 path | Expected reporting |
+| Device / SoC | NPU surface | 0.5.1 path | Expected reporting |
 |---|---|---|---|
 | Samsung Galaxy A55 (Exynos 1480, `s5e8845`) | Exynos NPU, vendor-private | TFLite + NNAPI attempt; CPU fallback | `soc_model=s5e8845`; delegate is `nnapi` only if the delegate attached and did not report errors, otherwise `cpu`. Do not assume the Exynos NPU ran. |
 | MediaTek Dimensity 6000 / 7000 (`mt6835`, `mt6877`, …) | MediaTek APU/NeuroPilot; vendor SDK, not the same as stock NNAPI | TFLite + NNAPI attempt; CPU fallback | Often `delegate=cpu` or partial NNAPI; report `soc_model` from `Build.SOC_MODEL` on API 31+. |
@@ -150,7 +151,7 @@ export ANDROID_HOME=/opt/android-sdk
 ./gradlew assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The JVM tests
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. For a physical-device test, see [`docs/DEVICE_REPORT.md`](docs/DEVICE_REPORT.md) and `scripts/device-report.sh`. The JVM tests
 cover the published kernel vectors, wraparound, edge dimensions, serialization,
 cancellation, and the benchmark reference. TFLite/NNAPI execution requires a
 device (or emulator with NNAPI); the JVM tests intentionally do not fake it.

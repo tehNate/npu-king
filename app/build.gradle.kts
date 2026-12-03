@@ -11,8 +11,8 @@ android {
         applicationId = "com.batchdaddy"
         minSdk = 26  // Android 8+ for NNAPI
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.5.1"
     }
 
     buildTypes {
@@ -71,6 +71,7 @@ dependencies {
     // the NnApiDelegate.Options.setUseNnapiCpu toggle used for honest fallback.
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
-    // JVM tests for the deterministic kernel and benchmark.
+    // JVM tests for the deterministic kernel, benchmark, and device report.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

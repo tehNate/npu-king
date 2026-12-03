@@ -1,4 +1,4 @@
-# NPU King — BatchDaddy worker protocol (0.5.0)
+# NPU King — BatchDaddy worker protocol (0.5.1)
 
 The canonical API reference is in the BatchDaddy repo:
 [`docs/API.md`](https://github.com/tehNate/batch-daddy/blob/master/docs/API.md).

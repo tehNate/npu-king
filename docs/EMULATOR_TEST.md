@@ -1,4 +1,7 @@
-# Emulator test status — 0.5.0
+# Emulator test status — 0.5.0 (historical)
+
+> 0.5.1 adds the device report (`docs/DEVICE_REPORT.md`); the no-KVM
+> limitation below is unchanged.
 
 **Host:** 204 VPS (`/root/npu-king` build host).
 **Result:** Android emulator boot could not be completed reliably because the

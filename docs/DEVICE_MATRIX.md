@@ -1,6 +1,6 @@
 # Device matrix and test procedure
 
-NPU King 0.5.0 runs the same verified int32 kernel and the same bundled TFLite
+NPU King 0.5.1 runs the same verified int32 kernel and the same bundled TFLite
 model on every Android 8.0+ phone (API 26+; NNAPI needs API 27+). The NNAPI path is delegated to the OEM's
 Android driver; there is no per-vendor QNN/NeuroPilot SDK in this APK. Treat the
 rows below as **expected starting points**, not guarantees. The phone's own
@@ -8,7 +8,7 @@ report is authoritative.
 
 ## Matrix
 
-| Device / SoC family | Example identifiers | Likely acceleration surface | What 0.5.0 does | What to expect in the report |
+| Device / SoC family | Example identifiers | Likely acceleration surface | What 0.5.1 does | What to expect in the report |
 |---|---|---|---|---|
 | Samsung Galaxy A55 (Exynos 1480) | `s5e8845`, board `exynos1480`, model `SM-A556B` | Exynos NPU; private driver, not a public NNAPI accelerator on every firmware | TFLite + NNAPI attempt; fresh CPU interpreter if the delegate throws or reports errors | `soc_manufacturer=Samsung`, `soc_model=s5e8845`, `hardware=s5e8845`. `delegate=nnapi` only if the delegate attached and did not report errors; otherwise `delegate=cpu` with a fallback reason. This still does not prove the Exynos NPU executed the model. |
 | MediaTek Dimensity 6000 series | `mt6835`, `mt6835v`, … | MediaTek APU via NeuroPilot; stock NNAPI exposure is firmware-dependent | TFLite + NNAPI attempt; CPU fallback | Often `delegate=cpu` or partial NNAPI. Never label this an NPU run unless the NNAPI delegate was actually attached and did not error. |
