@@ -114,6 +114,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("pending_results", 0)
         set(value) = sp.edit().putInt("pending_results", value.coerceAtLeast(0)).apply()
 
+    /** Last OCR / Qwen test summary JSON, included in the exported device report. */
+    var aiReportJson: String
+        get() = sp.getString("ai_report_json", "") ?: ""
+        set(value) = sp.edit().putString("ai_report_json", value).apply()
+
     var pendingBatch: Double
         get() = sp.getFloat("pending_batch", 0f).toDouble()
         set(value) = sp.edit().putFloat("pending_batch", value.toFloat()).apply()

@@ -19,8 +19,13 @@ android {
         applicationId = "com.batchdaddy"
         minSdk = 26  // Android 8+ for NNAPI
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.7.0"
+
+        ndk {
+            // Qwen native library ships arm64-v8a only.
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -90,6 +95,9 @@ dependencies {
     // TFLite + NNAPI delegate. 2.16.1 is the last 2.16.x release and includes
     // the NnApiDelegate.Options.setUseNnapiCpu toggle used for honest fallback.
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+    // On-device OCR (bundled Latin model, works offline).
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     // JVM tests for the deterministic kernel, benchmark, and device report.
     testImplementation("junit:junit:4.13.2")

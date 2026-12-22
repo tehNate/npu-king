@@ -81,6 +81,7 @@ data class DeviceReportInput(
     val inferenceError: String,
     val worker: ReportWorker,
     val history: List<ReportHistory>,
+    val aiReportJson: String? = null,
 )
 
 object DeviceReport {
@@ -147,7 +148,9 @@ object DeviceReport {
                         .put("created_at", entry.createdAt))
                 }
             })
+            .put("ai", parseOrText(input.aiReportJson))
             .put("notes", JSONArray()
+                .put("Qwen runs on CPU (llama.cpp); npu_claimed is always false.")
                 .put("NNAPI is a delegate path; npu_claimed is always false.")
                 .put("delegate=nnapi does not prove an NPU executed the model.")
                 .put("The report contains no API tokens, device secrets, or keys."))

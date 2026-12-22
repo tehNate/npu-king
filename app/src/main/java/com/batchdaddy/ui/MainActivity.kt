@@ -148,7 +148,7 @@ fun NpuKingScreen(
     var inferenceComparison by remember { mutableStateOf<InferenceComparison?>(null) }
     var reportStatus by remember { mutableStateOf("") }
     val packageInfo = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
-    val appVersion = packageInfo.versionName ?: "0.6.0"
+    val appVersion = packageInfo.versionName ?: "0.7.0"
     val appVersionCode = if (Build.VERSION.SDK_INT >= 28) {
         packageInfo.longVersionCode
     } else {
@@ -430,6 +430,10 @@ fun NpuKingScreen(
 
         Spacer(Modifier.height(14.dp))
 
+        OcrQwenPanel(prefs)
+
+        Spacer(Modifier.height(14.dp))
+
         NpuCard(probeInfo)
         Spacer(Modifier.height(14.dp))
         DeviceCard(appVersion)
@@ -515,6 +519,7 @@ fun NpuKingScreen(
                                 createdAt = it.createdAt,
                             )
                         },
+                        aiReportJson = prefs.aiReportJson,
                     )
                 )
                 val file = File(context.filesDir, "device-report.json")
@@ -546,9 +551,10 @@ fun NpuKingScreen(
 
         Spacer(Modifier.height(16.dp))
         Text(
-            "0.5.1: deterministic int32 matmul (verifiable hash), TFLite MobileNet with an " +
-                "NNAPI attempt and honest CPU fallback, durable result outbox and battery policy. " +
-                "delegate=nnapi means the Android NNAPI path was used, not that an NPU executed the model. " +
+            "0.7.0: deterministic int32 matmul (verifiable hash), TFLite MobileNet with an " +
+                "NNAPI attempt and honest CPU fallback, on-device ML Kit OCR, Qwen3.5-0.8B via llama.cpp " +
+                "(CPU; optional vision projector), durable result outbox and battery policy. " +
+                "delegate=nnapi means the Android NNAPI path was used; npu_claimed is always false. " +
                 "BATCH and company coins are CoCo assets; payouts are signed by the pool owner, not by this phone.",
             fontSize = 11.sp,
             color = Dim,

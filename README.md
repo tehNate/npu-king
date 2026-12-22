@@ -6,10 +6,14 @@ NPU King runs a real, deterministic compute kernel and a real TFLite model on
 Android phones, reports what actually ran, and connects to a
 [BatchDaddy](https://github.com/tehNate/batch-daddy) tracker as a compute worker.
 
-> **Status:** `0.6.0` (versionCode 8). The package ID is still
+> **Status:** `0.7.0` (versionCode 9). The package ID is still
 > `com.batchdaddy` for upgrade continuity with the 0.2.x worker. The label and
 > product are NPU King. Release APKs are signed with the production NPU King
 > release key; debug builds remain for local development only.
+>
+> **0.7.0 adds:** on-device ML Kit OCR (bundled Latin, offline) and
+> Qwen3.5-0.8B text/vision inference via llama.cpp v1.2.0 on CPU (optional
+> mmproj vision projector). See [`docs/OCR_QWEN.md`](docs/OCR_QWEN.md).
 >
 > Default tracker: `https://batch.coco.cc` (network-level fallback to
 > `https://batch.cocoio.cc` if the primary host is unreachable during DNS/TLS
@@ -144,6 +148,33 @@ MainActivity (Compose)
 - **History:** last 20 tasks show job type, result hash, `VERIFIED`/`NNAPI`/
   `CPU`/`LEGACY`/`REJECTED`/`REFUSED`/`ERROR`, and latency.
 
+## OCR + Qwen3.5-0.8B (0.7.0)
+
+- **OCR:** Google ML Kit Text Recognition v2 (`16.0.1`, bundled Latin model),
+  fully offline. Pick or capture an image; text and latency are shown and
+  included in the device report.
+- **Qwen:** `ggml-org/Qwen3.5-0.8B-GGUF` official GGUF:
+  - text: `Qwen3.5-0.8B-Q4_0.gguf` — 563,036,064 bytes,
+    SHA-256 `57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf`
+  - vision projector (optional): `mmproj-Qwen3.5-0.8B-Q8_0.gguf` — 115,923,616
+    bytes, SHA-256 `6c956be1be0cedf25f0c0452c0ec3d084608a5207ffca064f28ced88ace4d84d`
+  - not bundled in the APK; download in-app (SHA-256 verified) or `adb push`
+    to `/sdcard/Android/data/com.batchdaddy/files/models/` and tap **Verify files**.
+- **Runtime:** llama.cpp v1.2.0 + libmtmd statically linked into
+  `libcoco_qwen.so` (arm64-v8a, CPU only; no NPU claim). Context 4096,
+  max 256 new tokens, temperature 0.3. With the text model, working set is
+  roughly 0.7–1.2 GB; designed to fit 8 GB phones. The 2B model is intentionally
+  not included for now.
+- **UI:** **OCR cleanup** (ML Kit OCR → Qwen cleanup), **Qwen vision OCR on
+  image** (requires mmproj), and **Ask Qwen** (custom text prompt). Stats show
+  CPU backend, tokens, prompt/gen ms, and tokens/s; exported device report
+  includes `ai.ocr` and `ai.qwen`.
+- **Build native library:** `scripts/build-qwen-android.sh` (NDK 28.2 + shallow
+  llama.cpp v1.2.0 clone) → `app/src/main/jniLibs/arm64-v8a/libcoco_qwen.so`.
+  The release APK requires this library; `./gradlew assembleRelease` packages it.
+- **Future work:** custom training/fine-tuning is tracked in
+  [`docs/TRAINING_TODO.md`](docs/TRAINING_TODO.md).
+
 ## Build and test
 
 Requirements: JDK 17, Android SDK 35, Gradle 8.7 (wrapper included). The Android
@@ -198,10 +229,13 @@ app/                     Android app (Kotlin, Jetpack Compose)
   src/main/java/com/batchdaddy/
     compute/             MATMUL_I32 kernel, f32 benchmark, legacy XOR
     inference/           TFLite + NNAPI runner and device reporting
+    llm/                 Qwen JNI wrapper + model download/verification
+    ocr/                 ML Kit OCR + image prep
     net/                 REST client for the BatchDaddy tracker
     npu/                 NPU detection
     ui/                  Compose UI
     worker/              Foreground service, task runner, outbox, history
+native/                  JNI C++ engine/CMake for llama.cpp + mtmd (arm64-v8a)
   src/test/              JVM kernel/benchmark tests
 docs/                    Protocol, architecture, device matrix, inference notes
 ```

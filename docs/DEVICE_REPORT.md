@@ -1,8 +1,8 @@
 # Device report and physical-device testing
 
-NPU King 0.5.1 adds a one-tap **device report**. It records what the phone
-actually did: SoC, NPU probe, benchmark, TFLite/NNAPI result, worker state, and
-the last 20 task-history rows.
+NPU King 0.7.0 adds a one-tap **device report**. It records what the phone
+actually did: SoC, NPU probe, benchmark, TFLite/NNAPI result, on-device OCR and
+Qwen stats, worker state, and the last 20 task-history rows.
 
 The report contains **no API token, device secret, or private key**. The payout
 SS58 address is included because it is a public address and is useful when
@@ -50,14 +50,18 @@ waits up to six minutes for the report file.
 ```json
 {
   "schema": 1,
-  "app": { "package": "com.batchdaddy", "version": "0.5.1", "version_code": 7 },
+  "app": { "package": "com.batchdaddy", "version": "0.7.0", "version_code": 9 },
   "device": { "manufacturer": "...", "model": "...", "soc_manufacturer": "...", "soc_model": "...", "android_api": 35 },
   "npu": { "chipset": "...", "vendor": "...", "driver": "...", "available": true, "npu_claimed": false },
   "benchmark": { "size": 256, "threads": 4, "best_ms": 0.0, "gflops": 0.0, "device_score": 0 },
   "inference": { "summary": "...", "nnapi": { "delegate": "nnapi", "npu_claimed": false }, "cpu": { "delegate": "cpu" }, "error": "" },
   "worker": { "mode": "connect", "company_slug": "batchdaddy-mainnet", "worker_id": "...", "running": true, "state": "ONLINE" },
   "history": [ { "task_id": "...", "job_type": "MATMUL_I32", "kind": "VERIFIED", "sha256": "85fcdc…" } ],
-  "notes": ["NNAPI is a delegate path; npu_claimed is always false."]
+  "ai": {
+    "ocr": { "engine": "mlkit-text-recognition-v2-latin", "blocks": 5, "lines": 6, "latency_ms": 180.0, "chars": 120 },
+    "qwen": { "mode": "cleanup", "model": "Qwen3.5-0.8B-Q4_0.gguf", "backend": "CPU", "vision": false, "generated_tokens": 42, "tokens_per_sec": 12.5 }
+  },
+  "notes": ["Qwen runs on CPU (llama.cpp); npu_claimed is always false.", "NNAPI is a delegate path; npu_claimed is always false."]
 }
 ```
 
@@ -84,4 +88,5 @@ release notes.
 - inference CPU baseline returns top1 #934 (cheeseburger)
 - a MATMUL_I32 history row is `VERIFIED` with
   `85fcdc39515470ab8c0a78718344741e7b2f0a4ce99a365931fa1c5f51fe3bb3`
+- `ai.ocr` appears after an OCR run; `ai.qwen` appears after a Qwen run (CPU backend; `npu_claimed` is not set true)
 - no `api_token`, `device_secret`, or private-key field appears in the JSON
