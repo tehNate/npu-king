@@ -1,6 +1,7 @@
-# OCR + Qwen3.5-0.8B on-device (NPU King 0.7.0)
+# OCR + Qwen3.5-0.8B on-device (NPU King 0.7.0+)
 
-NPU King 0.7.0 adds local OCR and a lightweight local language/vision model.
+NPU King 0.7.0 added local OCR and a lightweight local language/vision model;
+**0.7.1** adds an automatic GitHub backup mirror for the model files.
 No image, OCR text, or model prompt leaves the phone.
 
 ## Components
@@ -43,9 +44,15 @@ The app stores models under its app-specific external directory:
 ```
 
 Options:
-1. **In-app download:** tap **Download Qwen3.5-0.8B text (563 MB)** and
-   optionally **Download vision projector (116 MB)**. Downloads are verified
-   against the SHA-256 values above before use; `.sha256.ok` marker is written.
+1. **In-app download (0.7.1 with mirror fallback):** tap **Download
+   Qwen3.5-0.8B text (563 MB)** and optionally **Download vision projector
+   (116 MB)**. The app tries Hugging Face first; if that fails (HTTP error,
+   network failure, wrong size or SHA-256) it deletes the partial file and
+   retries automatically from the pinned GitHub release assets in
+   [`tehNate/npu-king-models`](https://github.com/tehNate/npu-king-models)
+   (tag `models-v1`). Status shows `(source 1/2)` / `(source 2/2)`. Every
+   source is verified against the SHA-256 values above before use;
+   `.sha256.ok` marker is written.
 2. **adb side-load (faster for testing):**
 
 ```bash
@@ -54,12 +61,18 @@ adb push mmproj-Qwen3.5-0.8B-Q8_0.gguf /sdcard/Android/data/com.batchdaddy/files
 ```
 
 Then open the app and tap **Verify files** (required for side-loaded files).
-Model download URLs:
+Model download URLs (primary / backup):
 
 - `https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf`
+- `https://github.com/tehNate/npu-king-models/releases/download/models-v1/Qwen3.5-0.8B-Q4_0.gguf`
 - `https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/mmproj-Qwen3.5-0.8B-Q8_0.gguf`
+- `https://github.com/tehNate/npu-king-models/releases/download/models-v1/mmproj-Qwen3.5-0.8B-Q8_0.gguf`
 
-## UI flows (0.7.0)
+The backup repo also publishes `MANIFEST.json`, `SHA256SUMS`,
+`THIRD_PARTY_NOTICES.md` and `licenses/Qwen3.5-0.8B-Apache-2.0.txt`, and is
+intended to hold future custom models as additional GitHub Releases.
+
+## UI flows (0.7.0+)
 
 Card **OCR + Qwen 3.5-0.8B**:
 
@@ -88,7 +101,7 @@ a few seconds. Vision requires both files verified.
 
 ## Physical-device test checklist (Poco X8 Pro / 8 GB class)
 
-- [ ] Install 0.7.0 release APK; open app; check header version `0.7.0`.
+- [ ] Install 0.7.1 release APK; open app; check header version `0.7.1`.
 - [ ] Download or adb-push both GGUF files; tap Verify files → both verified.
 - [ ] Pick/take a clear printed text image → ML Kit OCR text matches.
 - [ ] Tap OCR cleanup → cleaned text shown; record tokens/s and ms.
@@ -103,7 +116,7 @@ a few seconds. Vision requires both files verified.
 
 - Qwen is 0.8B; quality is limited compared to larger 2B+ models. Do not
   present outputs as OCR ground truth; use ML Kit OCR for exact text capture.
-- Qwen is CPU-only in 0.7.0. NPU acceleration for this architecture is not
+- Qwen is CPU-only in 0.7.0+. NPU acceleration for this architecture is not
   provided by llama.cpp; vendor NPU SDKs would require separate conversion.
 - Vision OCR quality/latency will be measured on real hardware; no emulator is
   available on the build host (no KVM).
@@ -111,8 +124,13 @@ a few seconds. Vision requires both files verified.
 
 ## Verification (2026-12-22)
 
-- Gradle: `./gradlew test assembleRelease` → BUILD SUCCESSFUL; APK
-  `NPU-King-0.7.0-release.apk` (30 MB), versionCode 9, versionName 0.7.0,
+- **0.7.1:** Gradle `./gradlew test assembleRelease` → BUILD SUCCESSFUL; APK
+  `NPU-King-0.7.1-release.apk` (30 MB), versionCode 10, versionName 0.7.1,
+  SHA-256 `44880ea69b7849d1f6317e5aeeb534e616d3ccde58ac79e62187a68a8ca3614c`, same release signer. Adds GitHub mirror fallback in
+  `ModelManager`; both GitHub release assets re-downloaded and SHA-256 checked
+  against the pinned values.
+- **0.7.0:** APK `NPU-King-0.7.0-release.apk` (30 MB), versionCode 9,
+  versionName 0.7.0,
   signed with the CoCo NPU King release key (cert SHA-256 `52553577…5447a`).
 - APK contains `lib/arm64-v8a/libcoco_qwen.so` (12.3 MB),
   `libmlkit_google_ocr_pipeline.so` (11.1 MB), `libtensorflowlite_jni.so`.

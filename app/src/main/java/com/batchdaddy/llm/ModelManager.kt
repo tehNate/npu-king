@@ -13,8 +13,11 @@ data class ModelSpec(
     val label: String,
     val sizeBytes: Long,
     val sha256: String,
-    val url: String,
-)
+    /** Download sources in preference order: primary first, then backup mirrors. */
+    val urls: List<String>,
+) {
+    val url: String get() = urls.first()
+}
 
 data class ModelFileState(
     val spec: ModelSpec,
@@ -37,14 +40,20 @@ class ModelManager(private val context: Context) {
             label = "Qwen3.5-0.8B text model (Q4_0)",
             sizeBytes = 563_036_064L,
             sha256 = "57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf",
-            url = "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf?download=true",
+            urls = listOf(
+                "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf?download=true",
+                "https://github.com/tehNate/npu-king-models/releases/download/models-v1/Qwen3.5-0.8B-Q4_0.gguf",
+            ),
         )
         val QWEN_MMPROJ = ModelSpec(
             name = "mmproj-Qwen3.5-0.8B-Q8_0.gguf",
             label = "Qwen3.5 vision projector (Q8_0)",
             sizeBytes = 115_923_616L,
             sha256 = "6c956be1be0cedf25f0c0452c0ec3d084608a5207ffca064f28ced88ace4d84d",
-            url = "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/mmproj-Qwen3.5-0.8B-Q8_0.gguf?download=true",
+            urls = listOf(
+                "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/mmproj-Qwen3.5-0.8B-Q8_0.gguf?download=true",
+                "https://github.com/tehNate/npu-king-models/releases/download/models-v1/mmproj-Qwen3.5-0.8B-Q8_0.gguf",
+            ),
         )
         val ALL = listOf(QWEN_TEXT, QWEN_MMPROJ)
 
@@ -93,13 +102,38 @@ class ModelManager(private val context: Context) {
 
     fun verifyAll(): Boolean = ALL.all { verify(it) }
 
-    /** Blocking download; call on Dispatchers.IO. Verifies SHA-256 before success. */
-    fun download(spec: ModelSpec, onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> }): Boolean {
+    /** Blocking download with mirror fallback; call on Dispatchers.IO. Verifies SHA-256 before success. */
+    fun download(
+        spec: ModelSpec,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+        onMirror: (attempt: Int, total: Int) -> Unit = { _, _ -> },
+    ): Boolean {
         dir.mkdirs()
+        val errors = ArrayList<String>()
+        for ((index, url) in spec.urls.withIndex()) {
+            onMirror(index + 1, spec.urls.size)
+            try {
+                downloadFrom(spec, url, onProgress)
+                return true
+            } catch (e: Exception) {
+                if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+                marker(spec).delete()
+                File(dir, spec.name + ".part").delete()
+                errors += "${hostOf(url)}: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        throw IllegalStateException("all sources failed (${errors.joinToString("; ")})")
+    }
+
+    private fun hostOf(url: String): String =
+        runCatching { java.net.URI(url).host }.getOrNull() ?: url
+
+    private fun downloadFrom(spec: ModelSpec, url: String, onProgress: (downloaded: Long, total: Long) -> Unit) {
         val target = file(spec)
         val part = File(dir, spec.name + ".part")
         marker(spec).delete()
-        val request = Request.Builder().url(spec.url).header("User-Agent", "NPU-King/0.7.0").build()
+        part.delete()
+        val request = Request.Builder().url(url).header("User-Agent", "NPU-King/0.7.1").build()
         client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} downloading ${spec.name}")
             val body = resp.body ?: throw IllegalStateException("empty response body")
@@ -127,8 +161,9 @@ class ModelManager(private val context: Context) {
             onProgress(done, total)
         }
         if (part.length() != spec.sizeBytes) {
+            val got = part.length()
             part.delete()
-            throw IllegalStateException("size mismatch: got ${part.length()} expected ${spec.sizeBytes}")
+            throw IllegalStateException("size mismatch: got $got expected ${spec.sizeBytes}")
         }
         if (!verifyFileHash(part, spec.sha256)) {
             part.delete()
@@ -140,7 +175,6 @@ class ModelManager(private val context: Context) {
             part.delete()
         }
         marker(spec).writeText(spec.sha256 + "\n")
-        return true
     }
 
     private fun verifyFileHash(f: File, expected: String): Boolean {

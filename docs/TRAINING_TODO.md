@@ -1,6 +1,6 @@
 # NPU King custom training TODO (future work)
 
-This is a planning TODO; nothing here is enabled in 0.7.0.
+This is a planning TODO; nothing here is enabled in 0.7.1.
 
 ## Goals
 
@@ -31,8 +31,11 @@ This is a planning TODO; nothing here is enabled in 0.7.0.
   fine-tune is shipped.
 - Convert merged model to GGUF (llama.cpp `convert_hf_to_gguf.py`), quantize
   Q4_0/Q4_K_M, validate with the same prompts on host and phone.
-- Publish model manifest (name, size, SHA-256, base model, license, change log,
-  eval metrics) under `cocoio.cc/downloads/npu-king/models/` and reference it
-  in the in-app model manager.
+- Publish weights as GitHub Release assets in `tehNate/npu-king-models` (never
+  commit GGUF files to Git), update its `MANIFEST.json` (name, size, SHA-256,
+  role, base model, license, changelog, eval metrics, release URL), add
+  license/attribution, and mirror links on `cocoio.cc/npu-king.html`.
+- Reference the manifest in the in-app model manager with verified hashes and
+  GitHub fallback URLs.
 - Keep a model rollback path (previous GGUF) and sign/hash verification.
 - Never claim NPU execution unless a real vendor backend is used and measured.

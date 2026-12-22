@@ -25,12 +25,19 @@ Verify the signer and version:
 /opt/android-sdk/build-tools/35.0.0/aapt dump badging app/build/outputs/apk/release/app-release.apk | head -1
 ```
 
+The **0.7.1** release APK is `NPU-King-0.7.1-release.apk`
+(SHA-256 `44880ea69b7849d1f6317e5aeeb534e616d3ccde58ac79e62187a68a8ca3614c`, 30 MB), versionCode 10. It adds an automatic fallback
+to the pinned GitHub backup release of the Qwen models/vision projector in
+`tehNate/npu-king-models` (`models-v1`) when Hugging Face fails or is
+unavailable. Built with `./gradlew test assembleRelease` (still requires
+`app/src/main/jniLibs/arm64-v8a/libcoco_qwen.so`).
+
 The **0.7.0** release APK is `NPU-King-0.7.0-release.apk`
 (SHA-256 `52fe709df431420899bc1a4609ca2282ff7f53ffb6c509799c5c73e623ed27fc`,
 30 MB). It adds ML Kit OCR and Qwen3.5-0.8B (llama.cpp CPU + optional vision
 projector), versionCode 9. Built with:
 `./gradlew test assembleRelease` (requires `app/src/main/jniLibs/arm64-v8a/libcoco_qwen.so`
 from `scripts/build-qwen-android.sh`). The 0.6.0 release APK remains
-`NPU-King-0.6.0-release.apk` (SHA-256 `62f74847…3821a`). Both default to
+`NPU-King-0.6.0-release.apk` (SHA-256 `62f74847…3821a`). All default to
 `https://batch.coco.cc` with fallback to `https://batch.cocoio.cc`; default
 company pool `batchdaddy-mainnet` (mainnet BATCH #1011).

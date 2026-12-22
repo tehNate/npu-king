@@ -205,12 +205,24 @@ fun OcrQwenPanel(prefs: Prefs) {
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    manager.download(spec) { done, total ->
-                        val pct = if (total > 0) (done * 100L / total) else 0L
-                        handler.post {
-                            modelStatus = "Downloading ${spec.label}: $pct% (${fmtMb(done)} / ${fmtMb(total)})"
-                        }
-                    }
+                    manager.download(
+                        spec,
+                        onProgress = { done, total ->
+                            val pct = if (total > 0) (done * 100L / total) else 0L
+                            handler.post {
+                                modelStatus = "Downloading ${spec.label}: $pct% (${fmtMb(done)} / ${fmtMb(total)})"
+                            }
+                        },
+                        onMirror = { attempt, total ->
+                            handler.post {
+                                modelStatus = if (total > 1) {
+                                    "Downloading ${spec.label} (source $attempt/$total)…"
+                                } else {
+                                    "Downloading ${spec.label}…"
+                                }
+                            }
+                        },
+                    )
                 }
                 refreshModelStatus()
             } catch (e: Exception) {

@@ -6,12 +6,17 @@ NPU King runs a real, deterministic compute kernel and a real TFLite model on
 Android phones, reports what actually ran, and connects to a
 [BatchDaddy](https://github.com/tehNate/batch-daddy) tracker as a compute worker.
 
-> **Status:** `0.7.0` (versionCode 9). The package ID is still
+> **Status:** `0.7.1` (versionCode 10). The package ID is still
 > `com.batchdaddy` for upgrade continuity with the 0.2.x worker. The label and
 > product are NPU King. Release APKs are signed with the production NPU King
 > release key; debug builds remain for local development only.
 >
-> **0.7.0 adds:** on-device ML Kit OCR (bundled Latin, offline) and
+> **0.7.1 adds:** automatic fallback to the pinned GitHub backup release of the
+> Qwen models and vision projector in
+> [`tehNate/npu-king-models`](https://github.com/tehNate/npu-king-models)
+> (`models-v1`), in case Hugging Face is unavailable.
+>
+> **0.7.0 added:** on-device ML Kit OCR (bundled Latin, offline) and
 > Qwen3.5-0.8B text/vision inference via llama.cpp v1.2.0 on CPU (optional
 > mmproj vision projector). See [`docs/OCR_QWEN.md`](docs/OCR_QWEN.md).
 >
@@ -148,7 +153,7 @@ MainActivity (Compose)
 - **History:** last 20 tasks show job type, result hash, `VERIFIED`/`NNAPI`/
   `CPU`/`LEGACY`/`REJECTED`/`REFUSED`/`ERROR`, and latency.
 
-## OCR + Qwen3.5-0.8B (0.7.0)
+## OCR + Qwen3.5-0.8B (0.7.0+)
 
 - **OCR:** Google ML Kit Text Recognition v2 (`16.0.1`, bundled Latin model),
   fully offline. Pick or capture an image; text and latency are shown and
@@ -160,6 +165,10 @@ MainActivity (Compose)
     bytes, SHA-256 `6c956be1be0cedf25f0c0452c0ec3d084608a5207ffca064f28ced88ace4d84d`
   - not bundled in the APK; download in-app (SHA-256 verified) or `adb push`
     to `/sdcard/Android/data/com.batchdaddy/files/models/` and tap **Verify files**.
+  - **backup mirror (0.7.1+):** in-app download tries Hugging Face first, then
+    automatically falls back to the pinned GitHub release assets in
+    [`tehNate/npu-king-models`](https://github.com/tehNate/npu-king-models)
+    (`models-v1`, `MANIFEST.json`, Apache-2.0 license/notices in the repo).
 - **Runtime:** llama.cpp v1.2.0 + libmtmd statically linked into
   `libcoco_qwen.so` (arm64-v8a, CPU only; no NPU claim). Context 4096,
   max 256 new tokens, temperature 0.3. With the text model, working set is
