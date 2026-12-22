@@ -1,6 +1,6 @@
 # OCR + Qwen3.5-0.8B on-device (NPU King 0.7.0+)
 
-NPU King 0.7.0 added local OCR and a lightweight local language/vision model;
+NPU King 0.8.0 adds BatchDaddy document jobs (PDF/image OCR + Qwen map/reduce analysis; see `PROTOCOL.md`). NPU King 0.7.0 added local OCR and a lightweight local language/vision model;
 **0.7.1** adds an automatic GitHub backup mirror for the model files.
 No image, OCR text, or model prompt leaves the phone.
 
@@ -101,7 +101,7 @@ a few seconds. Vision requires both files verified.
 
 ## Physical-device test checklist (Poco X8 Pro / 8 GB class)
 
-- [ ] Install 0.7.1 release APK; open app; check header version `0.7.1`.
+- [ ] Install 0.8.0 release APK; open app; check header version `0.8.0`.
 - [ ] Download or adb-push both GGUF files; tap Verify files → both verified.
 - [ ] Pick/take a clear printed text image → ML Kit OCR text matches.
 - [ ] Tap OCR cleanup → cleaned text shown; record tokens/s and ms.
@@ -124,6 +124,11 @@ a few seconds. Vision requires both files verified.
 
 ## Verification (2026-12-22)
 
+- **0.8.0:** Gradle `./gradlew test assembleRelease` → BUILD SUCCESSFUL; APK
+  `NPU-King-0.8.0-release.apk` (30 MB), versionCode 11, versionName 0.8.0,
+  SHA-256 `e35e5a0f4d9436f861fbba94979fdb354e927d0244e065f0d9e2552228d829eb`, same release signer. Adds
+  `DOC_OCR_ANALYZE` worker support (PDF render + OCR + Qwen map/reduce,
+  capabilities, task-input download).
 - **0.7.1:** Gradle `./gradlew test assembleRelease` → BUILD SUCCESSFUL; APK
   `NPU-King-0.7.1-release.apk` (30 MB), versionCode 10, versionName 0.7.1,
   SHA-256 `44880ea69b7849d1f6317e5aeeb534e616d3ccde58ac79e62187a68a8ca3614c`, same release signer. Adds GitHub mirror fallback in

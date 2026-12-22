@@ -38,7 +38,7 @@ import com.batchdaddy.Prefs
 import com.batchdaddy.llm.ModelFileState
 import com.batchdaddy.llm.ModelManager
 import com.batchdaddy.llm.ModelSpec
-import com.batchdaddy.llm.QwenEngine
+import com.batchdaddy.llm.QwenRuntime
 import com.batchdaddy.ocr.ImagePrep
 import com.batchdaddy.ocr.OcrEngine
 import com.batchdaddy.ocr.PreparedImage
@@ -64,7 +64,7 @@ private fun updateAiReport(prefs: Prefs, block: (JSONObject) -> Unit) {
     prefs.aiReportJson = root.toString()
 }
 
-private suspend fun loadQwenIfNeeded(manager: ModelManager, engine: QwenEngine, needVision: Boolean): String {
+private suspend fun loadQwenIfNeeded(manager: ModelManager, needVision: Boolean): String {
     val textState = manager.state(ModelManager.QWEN_TEXT)
     if (!textState.verified) {
         return "Qwen text model missing or unverified. Download it or side-load and tap Verify."
@@ -76,10 +76,8 @@ private suspend fun loadQwenIfNeeded(manager: ModelManager, engine: QwenEngine, 
     } else {
         ""
     }
-    if (engine.isLoaded && (!needVision || engine.visionAvailable)) return ""
-    val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
     val info = withContext(Dispatchers.IO) {
-        engine.load(textState.file.absolutePath, mmPath, 4096, threads, 512)
+        QwenRuntime.loadIfNeeded(textState.file.absolutePath, mmPath, needVision)
     }
     return if (info.ok) "" else info.error
 }
@@ -101,7 +99,6 @@ fun OcrQwenPanel(prefs: Prefs) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val manager = remember { ModelManager(context) }
-    val engine = remember { QwenEngine() }
     val handler = remember { Handler(Looper.getMainLooper()) }
 
     var modelStatus by remember { mutableStateOf("Checking models…") }
@@ -121,9 +118,9 @@ fun OcrQwenPanel(prefs: Prefs) {
     fun refreshModelStatus() {
         val t = manager.state(ModelManager.QWEN_TEXT)
         val m = manager.state(ModelManager.QWEN_MMPROJ)
-        val loaded = try { engine.isLoaded } catch (_: Throwable) { false }
-        val vision = try { engine.visionAvailable } catch (_: Throwable) { false }
-        modelStatus = "Text: ${modelStateText(t)} · Projector: ${modelStateText(m)} · loaded=$loaded vision=$vision · backend=${engine.backend}"
+        val loaded = try { QwenRuntime.isLoaded() } catch (_: Throwable) { false }
+        val vision = try { QwenRuntime.visionAvailable() } catch (_: Throwable) { false }
+        modelStatus = "Text: ${modelStateText(t)} · Projector: ${modelStateText(m)} · loaded=$loaded vision=$vision · backend=${QwenRuntime.backend()}"
     }
 
     LaunchedEffect(Unit) { refreshModelStatus() }
@@ -277,11 +274,11 @@ fun OcrQwenPanel(prefs: Prefs) {
                         prompt.trim().ifBlank { throw IllegalStateException("Enter a prompt") }
                 }.take(12000)
 
-                val loadErr = loadQwenIfNeeded(manager, engine, withImage)
+                val loadErr = loadQwenIfNeeded(manager, withImage)
                 if (loadErr.isNotEmpty()) throw IllegalStateException(loadErr)
 
                 val result = withContext(Dispatchers.Default) {
-                    engine.generate(
+                    QwenRuntime.generate(
                         prompt = userPrompt,
                         systemPrompt = "You are a concise on-device assistant. Follow the user's instructions exactly.",
                         maxTokens = 256,

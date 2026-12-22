@@ -6,12 +6,18 @@ NPU King runs a real, deterministic compute kernel and a real TFLite model on
 Android phones, reports what actually ran, and connects to a
 [BatchDaddy](https://github.com/tehNate/batch-daddy) tracker as a compute worker.
 
-> **Status:** `0.7.1` (versionCode 10). The package ID is still
+> **Status:** `0.8.0` (versionCode 11). The package ID is still
 > `com.batchdaddy` for upgrade continuity with the 0.2.x worker. The label and
 > product are NPU King. Release APKs are signed with the production NPU King
 > release key; debug builds remain for local development only.
 >
-> **0.7.1 adds:** automatic fallback to the pinned GitHub backup release of the
+> **0.8.0 adds:** BatchDaddy document jobs (`DOC_OCR_ANALYZE`) — PDF/image
+> input download, Android `PdfRenderer` page rendering + ML Kit OCR, optional
+> Qwen3.5-0.8B map/reduce analysis (summary/fields/classify), worker
+> capability advertisement, and task-input fetch. See
+> [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
+>
+> **0.7.1 added:** automatic fallback to the pinned GitHub backup release of the
 > Qwen models and vision projector in
 > [`tehNate/npu-king-models`](https://github.com/tehNate/npu-king-models)
 > (`models-v1`), in case Hugging Face is unavailable.
@@ -184,6 +190,27 @@ MainActivity (Compose)
 - **Future work:** custom training/fine-tuning is tracked in
   [`docs/TRAINING_TODO.md`](docs/TRAINING_TODO.md).
 
+## Document OCR + Qwen jobs (0.8.0+)
+
+NPU King 0.8.0 executes BatchDaddy `DOC_OCR_ANALYZE` tasks:
+
+- Advertises capabilities in register/heartbeat: `ocr_mlkit`, `pdf_render`;
+  `qwen_text` once `Qwen3.5-0.8B-Q4_0.gguf` is verified; `qwen_vision` when
+  the projector is verified too.
+- Map task: downloads private PDF/image input via `GET /api/worker/task-input/{task_id}`
+  (worker headers), verifies SHA-256, renders PDF pages with `PdfRenderer`
+  (~1600 px long edge), OCRs with ML Kit, then optionally runs Qwen analysis
+  on up to 8,000 chars (`summary` / strict-JSON `fields` / `classify`).
+- Reduce task: downloads chunk-result JSON from task-input and asks Qwen to
+  merge section notes into the final document analysis.
+- Task timeout 900 s; result JSON verified structurally by tracker; no raw
+  document bytes are stored by the app.
+- Long jobs need the Qwen text model downloaded/verified; OCR-only jobs work
+  without any model. Qwen remains CPU-only (`npu_claimed=false`).
+
+See the full tracker-side manual in the BatchDaddy repo:
+`docs/DOCUMENT_JOBS.md` (`tehNate/batch-daddy`).
+
 ## Build and test
 
 Requirements: JDK 17, Android SDK 35, Gradle 8.7 (wrapper included). The Android
@@ -238,7 +265,7 @@ app/                     Android app (Kotlin, Jetpack Compose)
   src/main/java/com/batchdaddy/
     compute/             MATMUL_I32 kernel, f32 benchmark, legacy XOR
     inference/           TFLite + NNAPI runner and device reporting
-    llm/                 Qwen JNI wrapper + model download/verification
+    llm/                 Qwen JNI wrapper/runtime (serialized) + model download/verification
     ocr/                 ML Kit OCR + image prep
     net/                 REST client for the BatchDaddy tracker
     npu/                 NPU detection

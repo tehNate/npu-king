@@ -175,6 +175,61 @@ Older trackers may omit `verified`/`verification_error`; the app treats absent a
 `verification_error` is shown as `REJECTED` in the task history and notification;
 the tracker marks the task FAILED.
 
+### 4.4 `DOC_OCR_ANALYZE` (0.8.0+)
+
+Document OCR + optional Qwen3.5-0.8B analysis. Register/heartbeat now carry
+`capabilities` (`ocr_mlkit`, `pdf_render`, `qwen_text`, `qwen_vision`),
+`app_version`, and `models`; the tracker only assigns document tasks to workers
+with all required capabilities.
+
+Task payload JSON (`stage: "map"`):
+
+```json
+{
+  "version": 1, "kind": "DOC_OCR_ANALYZE", "stage": "map",
+  "input": {"sha256": "…", "bytes": 12345, "mime": "application/pdf"},
+  "page_start": 0, "page_end": 2, "page_count": 5,
+  "replica_index": 0, "replicas": 1,
+  "ocr": {"engine": "mlkit-text-recognition-v2-latin"},
+  "analyze": {"mode": "summary|fields|classify|none", "prompt": "…",
+               "fields_schema": {"type": "object", "required": ["total"]}, "max_tokens": 200},
+  "output": {"max_chars": 100000}
+}
+```
+
+Fetch input after claiming:
+
+```
+GET /api/worker/task-input/{task_id}
+Headers: X-Worker-Id: <worker_id>, X-Worker-Token: <api_token>
+```
+
+- map: PDF/image bytes (tracker may 302 to a short-lived R2 presigned URL);
+  verify `sha256`.
+- reduce (`stage: "reduce"`): JSON `{job_id, task_id, results:[{task_id, page_start,
+  page_end, replica_index, result:{…}}]}` with successful map results.
+  Reduce task payload has no page range; it depends on all map tasks.
+
+Result JSON (`stage: "map"`):
+
+```json
+{
+  "version": 1, "job_type": "DOC_OCR_ANALYZE", "stage": "map",
+  "input_sha256": "…", "page_start": 0, "page_end": 2, "page_count": 5,
+  "pages": [{"page": 0, "text": "…", "chars": 12, "ocr_ms": 850.0}],
+  "full_text_sha256": "sha256 of pages texts joined with \n\f\n",
+  "analysis": {"text": "…"} | {"text": "…", "json": {…}} | null,
+  "engine": {"ocr": "mlkit-text-recognition-v2-latin", "pdf": "android-pdf-renderer"},
+  "model": {"name": "Qwen3.5-0.8B-Q4_0.gguf", "sha256": "…", "backend": "CPU"},
+  "metrics": {"ocr_ms": 0.0, "llm_ms": 0.0, "total_ms": 0.0, "prompt_tokens": 0, "generated_tokens": 0, "tokens_per_sec": 0.0},
+  "npu_claimed": false
+}
+```
+
+Reduce result: `"stage":"reduce"` + `"analysis"` object (no pages). The tracker
+always structurally verifies document results; invalid results mark the task
+FAILED and accrue no reward.
+
 ## Retry and durability rules
 
 - Results are written to a durable outbox **before** the first POST and removed

@@ -1,6 +1,6 @@
 # Device report and physical-device testing
 
-NPU King 0.7.1 adds a one-tap **device report**. It records what the phone
+NPU King 0.8.0 includes the one-tap **device report**. It records what the phone
 actually did: SoC, NPU probe, benchmark, TFLite/NNAPI result, on-device OCR and
 Qwen stats, worker state, and the last 20 task-history rows.
 
@@ -50,7 +50,7 @@ waits up to six minutes for the report file.
 ```json
 {
   "schema": 1,
-  "app": { "package": "com.batchdaddy", "version": "0.7.1", "version_code": 10 },
+  "app": { "package": "com.batchdaddy", "version": "0.8.0", "version_code": 11 },
   "device": { "manufacturer": "...", "model": "...", "soc_manufacturer": "...", "soc_model": "...", "android_api": 35 },
   "npu": { "chipset": "...", "vendor": "...", "driver": "...", "available": true, "npu_claimed": false },
   "benchmark": { "size": 256, "threads": 4, "best_ms": 0.0, "gflops": 0.0, "device_score": 0 },

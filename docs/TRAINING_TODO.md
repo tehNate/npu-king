@@ -1,6 +1,6 @@
 # NPU King custom training TODO (future work)
 
-This is a planning TODO; nothing here is enabled in 0.7.1.
+This is a planning TODO; nothing here is enabled in 0.8.0.
 
 ## Goals
 

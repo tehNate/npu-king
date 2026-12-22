@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.batchdaddy.Prefs
+import com.batchdaddy.llm.ModelManager
 import com.batchdaddy.net.ApiException
 import com.batchdaddy.net.BatchApi
 import com.batchdaddy.net.NpuSpec
@@ -142,6 +143,9 @@ class WorkerService : Service() {
                     charging = isCharging(),
                     androidVersion = androidVersion,
                     payoutAddress = prefs.payoutAddress,
+                    capabilities = workerCapabilities(),
+                    appVersion = appVersion(),
+                    models = workerModels(),
                 )
                 if (reg.workerId.isBlank() || reg.apiToken.isBlank()) {
                     throw ApiException(0, "Tracker returned no worker id/token")
@@ -295,8 +299,15 @@ class WorkerService : Service() {
         val outcome = try {
             withTimeoutOrNull(timeoutMs) {
                 val context = currentCoroutineContext()
+                val inputBytes = if (jobKind == JobKind.DOC_OCR_ANALYZE) {
+                    withContext(Dispatchers.IO) {
+                        api.taskInput(task.taskId, prefs.workerId, prefs.apiToken)
+                    }
+                } else {
+                    null
+                }
                 withContext(Dispatchers.Default) {
-                    runner.execute(task) { context.isActive }
+                    runner.execute(task, { context.isActive }, inputBytes)
                 }
             } ?: TaskExecution.error(
                 jobKind,
@@ -415,6 +426,9 @@ class WorkerService : Service() {
                             batteryPct = batteryLevel(),
                             charging = isCharging(),
                             status = workerStatus.get(),
+                            capabilities = workerCapabilities(),
+                            appVersion = appVersion(),
+                            models = workerModels(),
                         )
                         prefs.lastHeartbeat = System.currentTimeMillis()
                     }
@@ -474,6 +488,38 @@ class WorkerService : Service() {
         val secret = UUID.randomUUID().toString() + UUID.randomUUID().toString()
         prefs.deviceSecret = secret
         return secret
+    }
+
+    private fun workerCapabilities(): List<String> {
+        val caps = mutableListOf("ocr_mlkit", "pdf_render")
+        try {
+            val manager = ModelManager(this)
+            if (manager.state(ModelManager.QWEN_TEXT).verified) {
+                caps += "qwen_text"
+                if (manager.state(ModelManager.QWEN_MMPROJ).verified) caps += "qwen_vision"
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Capability probe failed: ${e.message}")
+        }
+        return caps
+    }
+
+    private fun workerModels(): Map<String, Boolean> {
+        return try {
+            val manager = ModelManager(this)
+            mapOf(
+                "qwen_text" to manager.state(ModelManager.QWEN_TEXT).verified,
+                "qwen_vision" to manager.state(ModelManager.QWEN_MMPROJ).verified,
+            )
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (_: Exception) {
+        ""
     }
 
     private fun batteryLevel(): Float {

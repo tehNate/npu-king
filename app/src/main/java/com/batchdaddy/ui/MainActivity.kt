@@ -148,7 +148,7 @@ fun NpuKingScreen(
     var inferenceComparison by remember { mutableStateOf<InferenceComparison?>(null) }
     var reportStatus by remember { mutableStateOf("") }
     val packageInfo = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
-    val appVersion = packageInfo.versionName ?: "0.7.1"
+    val appVersion = packageInfo.versionName ?: "0.8.0"
     val appVersionCode = if (Build.VERSION.SDK_INT >= 28) {
         packageInfo.longVersionCode
     } else {
@@ -551,7 +551,8 @@ fun NpuKingScreen(
 
         Spacer(Modifier.height(16.dp))
         Text(
-            "0.7.1: Qwen model downloads fall back to the GitHub npu-king-models backup. " +
+            "0.8.0: document OCR + Qwen analysis jobs (PDF/image input over the worker API). " +
+                "0.7.1: Qwen model downloads fall back to the GitHub npu-king-models backup. " +
                 "0.7.0: deterministic int32 matmul (verifiable hash), TFLite MobileNet with an " +
                 "NNAPI attempt and honest CPU fallback, on-device ML Kit OCR, Qwen3.5-0.8B via llama.cpp " +
                 "(CPU; optional vision projector), durable result outbox and battery policy. " +

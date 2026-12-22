@@ -135,6 +135,9 @@ class BatchApi(baseUrl: String) {
         charging: Boolean,
         androidVersion: String,
         payoutAddress: String,
+        capabilities: List<String> = emptyList(),
+        appVersion: String = "",
+        models: Map<String, Boolean> = emptyMap(),
     ): RegisterResult {
         val npuJson = JSONObject()
             .put("chipset", npu.chipset)
@@ -153,6 +156,9 @@ class BatchApi(baseUrl: String) {
             .put("charging", charging)
             .put("android_version", androidVersion)
             .put("payout_address", payoutAddress)
+            .put("capabilities", org.json.JSONArray(capabilities))
+            .put("app_version", appVersion)
+            .put("models", JSONObject(models as Map<*, *>))
         val out = post("/api/worker/register", body)
         return RegisterResult(
             workerId = out.optString("worker_id"),
@@ -184,6 +190,9 @@ class BatchApi(baseUrl: String) {
         batteryPct: Float,
         charging: Boolean,
         status: String,
+        capabilities: List<String> = emptyList(),
+        appVersion: String = "",
+        models: Map<String, Boolean> = emptyMap(),
     ) {
         val body = JSONObject()
             .put("worker_id", workerId)
@@ -194,7 +203,48 @@ class BatchApi(baseUrl: String) {
             .put("npu_load", 0.0)
             .put("memory_used_mb", 0)
             .put("status", status)
+            .put("capabilities", org.json.JSONArray(capabilities))
+            .put("app_version", appVersion)
+            .put("models", JSONObject(models as Map<*, *>))
         post("/api/worker/heartbeat", body)
+    }
+
+    /**
+     * Fetch the private input for an assigned document task.
+     * Returns raw bytes for map tasks (PDF/image) or a JSON chunk-results
+     * document for reduce tasks. Follows a tracker 302 redirect to R2 when
+     * configured, and retries the secondary host on network failure.
+     */
+    fun taskInput(taskId: String, workerId: String, token: String): ByteArray {
+        val path = "/api/worker/task-input/" + taskId
+        val downloadClient = client.newBuilder()
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+        fun fetch(base: String): ByteArray {
+            val req = Request.Builder()
+                .url(base + path)
+                .header("X-Worker-Id", workerId)
+                .header("X-Worker-Token", token)
+                .get()
+                .build()
+            downloadClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val text = resp.body?.string().orEmpty()
+                    val detail = try {
+                        JSONObject(text).optString("detail", text)
+                    } catch (_: Exception) {
+                        text
+                    }
+                    throw ApiException(resp.code, "HTTP ${resp.code}: ${detail.take(300)}")
+                }
+                return resp.body?.bytes() ?: ByteArray(0)
+            }
+        }
+        return try {
+            fetch(root)
+        } catch (e: IOException) {
+            if (fallbackRoot != null && e !is ApiException) fetch(fallbackRoot) else throw e
+        }
     }
 
     fun nextTask(workerId: String, token: String): RemoteTask? {

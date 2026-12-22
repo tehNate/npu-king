@@ -25,6 +25,12 @@ Verify the signer and version:
 /opt/android-sdk/build-tools/35.0.0/aapt dump badging app/build/outputs/apk/release/app-release.apk | head -1
 ```
 
+The **0.8.0** release APK is `NPU-King-0.8.0-release.apk`
+(SHA-256 `e35e5a0f4d9436f861fbba94979fdb354e927d0244e065f0d9e2552228d829eb`, 30 MB), versionCode 11. It adds
+`DOC_OCR_ANALYZE` BatchDaddy document jobs: private input download, PDF page
+rendering + ML Kit OCR, Qwen map/reduce analysis, capabilities and 900 s
+document task support. Built with `./gradlew test assembleRelease`.
+
 The **0.7.1** release APK is `NPU-King-0.7.1-release.apk`
 (SHA-256 `44880ea69b7849d1f6317e5aeeb534e616d3ccde58ac79e62187a68a8ca3614c`, 30 MB), versionCode 10. It adds an automatic fallback
 to the pinned GitHub backup release of the Qwen models/vision projector in
