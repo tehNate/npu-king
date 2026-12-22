@@ -3,7 +3,7 @@
 > 0.5.1 adds the device report (`docs/DEVICE_REPORT.md`); the no-KVM
 > limitation below is unchanged.
 
-**Host:** 204 VPS (`/root/npu-king` build host).
+**Host:** Linux build host.
 **Result:** Android emulator boot could not be completed reliably because the
 host has **no `/dev/kvm`** and no VMX/SVM. The emulator falls back to TCG
 software CPU emulation, which is too slow/unstable for this app.

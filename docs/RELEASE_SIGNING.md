@@ -4,16 +4,16 @@ Release APKs are signed with the NPU King release keystore. The keystore and
 `keystore.properties` are **never committed** (both are gitignored) and live on
 the build host at:
 
-- `/root/keys/npu-king/release.jks` (mode 600)
-- `/root/npu-king/keystore.properties` (mode 600; referenced by Gradle)
-- encrypted backup copy: `/root/backups/npu-king-release-20261222/`
+- `$NPU_KING_KEY_DIR/release.jks` (mode 600, outside the repository)
+- `./keystore.properties` (mode 600; referenced by Gradle, gitignored)
+- an encrypted backup copy in secure storage outside the repository
 
 Certificate SHA-256: `52:55:35:77:12:C3:65:76:77:C0:1B:F7:D9:D5:9F:A1:61:C3:1E:BE:4C:9C:21:D7:8E:20:FB:9C:4E:B5:44:7A`
 
 Build:
 
 ```bash
-cd /root/npu-king
+cd npu-king
 ./gradlew test assembleRelease
 # output: app/build/outputs/apk/release/app-release.apk
 ```
