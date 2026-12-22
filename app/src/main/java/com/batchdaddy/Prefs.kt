@@ -2,7 +2,10 @@ package com.batchdaddy
 
 import android.content.Context
 
-const val DEFAULT_SERVER = "https://batch.cocoio.cc"
+const val DEFAULT_SERVER = "https://batch.coco.cc"
+
+/** Legacy production host kept as a transparent network fallback until batch.coco.cc DNS/cert is live. */
+const val FALLBACK_SERVER = "https://batch.cocoio.cc"
 
 /** Default pool for fresh installs on the mainnet test fleet. */
 const val DEFAULT_COMPANY_SLUG = "batchdaddy-mainnet"

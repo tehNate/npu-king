@@ -148,7 +148,7 @@ fun NpuKingScreen(
     var inferenceComparison by remember { mutableStateOf<InferenceComparison?>(null) }
     var reportStatus by remember { mutableStateOf("") }
     val packageInfo = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
-    val appVersion = packageInfo.versionName ?: "0.5.1"
+    val appVersion = packageInfo.versionName ?: "0.6.0"
     val appVersionCode = if (Build.VERSION.SDK_INT >= 28) {
         packageInfo.longVersionCode
     } else {

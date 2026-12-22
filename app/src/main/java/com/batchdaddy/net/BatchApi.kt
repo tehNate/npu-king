@@ -1,5 +1,7 @@
 package com.batchdaddy.net
 
+import com.batchdaddy.DEFAULT_SERVER
+import com.batchdaddy.FALLBACK_SERVER
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -51,11 +53,16 @@ data class ResultAck(
 )
 
 /**
- * REST client for the BatchDaddy tracker (batch.cocoio.cc or a local URL).
+ * REST client for the BatchDaddy tracker (batch.coco.cc, with a network-level
+ * fallback to batch.cocoio.cc for existing deployments).
  * Shared OkHttp client so creating a client per screen is cheap.
  */
 class BatchApi(baseUrl: String) {
     private val root = baseUrl.trim().trimEnd('/')
+    private val fallbackRoot: String? = when (root) {
+        DEFAULT_SERVER -> FALLBACK_SERVER
+        else -> null
+    }
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
@@ -68,9 +75,9 @@ class BatchApi(baseUrl: String) {
         }
     }
 
-    private fun post(path: String, body: JSONObject): JSONObject {
+    private fun postAt(base: String, path: String, body: JSONObject): JSONObject {
         val req = Request.Builder()
-            .url(root + path)
+            .url(base + path)
             .post(body.toString().toRequestBody(JSON))
             .build()
         client.newCall(req).execute().use { resp ->
@@ -87,8 +94,16 @@ class BatchApi(baseUrl: String) {
         }
     }
 
-    private fun get(path: String): JSONObject {
-        val req = Request.Builder().url(root + path).get().build()
+    private fun post(path: String, body: JSONObject): JSONObject {
+        return try {
+            postAt(root, path, body)
+        } catch (e: IOException) {
+            if (fallbackRoot != null && e !is ApiException) postAt(fallbackRoot, path, body) else throw e
+        }
+    }
+
+    private fun getAt(base: String, path: String): JSONObject {
+        val req = Request.Builder().url(base + path).get().build()
         client.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
@@ -100,6 +115,14 @@ class BatchApi(baseUrl: String) {
                 throw ApiException(resp.code, "HTTP ${resp.code}: ${detail.take(300)}")
             }
             return if (text.isBlank()) JSONObject() else JSONObject(text)
+        }
+    }
+
+    private fun get(path: String): JSONObject {
+        return try {
+            getAt(root, path)
+        } catch (e: IOException) {
+            if (fallbackRoot != null && e !is ApiException) getAt(fallbackRoot, path) else throw e
         }
     }
 

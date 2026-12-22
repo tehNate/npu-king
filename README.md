@@ -6,9 +6,14 @@ NPU King runs a real, deterministic compute kernel and a real TFLite model on
 Android phones, reports what actually ran, and connects to a
 [BatchDaddy](https://github.com/tehNate/batch-daddy) tracker as a compute worker.
 
-> **Status:** `0.5.1` (versionCode 7). The package ID is still
+> **Status:** `0.6.0` (versionCode 8). The package ID is still
 > `com.batchdaddy` for upgrade continuity with the 0.2.x worker. The label and
-> product are NPU King. APKs are debug-signed in the beta.
+> product are NPU King. Release APKs are signed with the production NPU King
+> release key; debug builds remain for local development only.
+>
+> Default tracker: `https://batch.coco.cc` (network-level fallback to
+> `https://batch.cocoio.cc` if the primary host is unreachable during DNS/TLS
+> cutover). Default company pool: `batchdaddy-mainnet` (mainnet BATCH #1011).
 
 ## What is implemented
 
