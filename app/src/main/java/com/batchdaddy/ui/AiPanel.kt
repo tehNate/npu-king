@@ -65,31 +65,53 @@ private fun updateAiReport(prefs: Prefs, block: (JSONObject) -> Unit) {
 }
 
 private suspend fun loadQwenIfNeeded(manager: ModelManager, needVision: Boolean): String {
-    val textState = manager.state(ModelManager.QWEN_TEXT)
+    var textState = manager.state(ModelManager.QWEN_TEXT)
     if (!textState.verified) {
-        return "Qwen text model missing or unverified. Download it or side-load and tap Verify."
+        if (!textState.exists) {
+            return "Qwen text model is not installed. Tap Download & Install (563 MB)."
+        }
+        val repaired = withContext(Dispatchers.IO) {
+            manager.ensureModel(ModelManager.QWEN_TEXT, allowDownloadIfMissing = false)
+        }
+        if (!repaired.ok) return "Qwen model repair failed: ${repaired.error}"
+        textState = manager.state(ModelManager.QWEN_TEXT)
+        if (!textState.verified) return "Qwen text model is still not verified. Tap Verify."
     }
-    val mmState = manager.state(ModelManager.QWEN_MMPROJ)
-    val mmPath = if (needVision) {
-        if (!mmState.verified) return "Vision projector missing or unverified. Download it or side-load and tap Verify."
-        mmState.file.absolutePath
-    } else {
-        ""
+    var mmState = manager.state(ModelManager.QWEN_MMPROJ)
+    if (needVision && !mmState.verified) {
+        if (!mmState.exists) {
+            return "Vision projector is not installed. Tap Download & Install (116 MB) or use OCR cleanup."
+        }
+        val repaired = withContext(Dispatchers.IO) {
+            manager.ensureModel(ModelManager.QWEN_MMPROJ, allowDownloadIfMissing = false)
+        }
+        if (!repaired.ok) return "Vision projector repair failed: ${repaired.error}"
+        mmState = manager.state(ModelManager.QWEN_MMPROJ)
+        if (!mmState.verified) return "Vision projector is still not verified. Tap Verify."
     }
+    val mmPath = if (needVision) mmState.file.absolutePath else ""
     val info = withContext(Dispatchers.IO) {
         QwenRuntime.loadIfNeeded(textState.file.absolutePath, mmPath, needVision)
     }
-    return if (info.ok) "" else info.error
+    if (info.ok) return ""
+    val raw = info.error
+    return when {
+        raw.contains("projector", true) || raw.contains("mmproj", true) || raw.contains("mtmd", true) ->
+            "Vision projector failed to load. Tap Verify to repair or re-download from the GitHub backup. ($raw)"
+        raw.contains("model", true) || raw.contains("vocab", true) || raw.contains("context", true) ->
+            "Qwen model failed to load. Tap Verify to repair or re-download from the GitHub backup. ($raw)"
+        else -> raw.ifBlank { "Qwen failed to load." }
+    }
 }
 
 private fun cleanQwenText(raw: String): String =
     raw.replace(Regex("(?s)<think>.*?</think>\\s*"), "").trim()
 
 private fun modelStateText(state: ModelFileState): String = when {
-    state.verified -> "verified"
-    state.exists && state.sizeOk -> "size ok, not verified"
-    state.exists -> "incomplete (${state.file.length()} B)"
-    else -> "missing"
+    state.verified -> "Installed ✓"
+    state.exists && state.sizeOk -> "present, unverified — tap Verify"
+    state.exists -> "corrupt (${state.file.length()} B) — tap Verify to repair"
+    else -> "not installed"
 }
 
 private fun fmtMb(bytes: Long): String = String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
@@ -114,16 +136,33 @@ fun OcrQwenPanel(prefs: Prefs) {
     var qwenStats by remember { mutableStateOf("") }
     var qwenRunning by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var textExists by remember { mutableStateOf(false) }
+    var textVerified by remember { mutableStateOf(false) }
+    var mmExists by remember { mutableStateOf(false) }
+    var mmVerified by remember { mutableStateOf(false) }
 
     fun refreshModelStatus() {
         val t = manager.state(ModelManager.QWEN_TEXT)
         val m = manager.state(ModelManager.QWEN_MMPROJ)
+        textExists = t.exists
+        textVerified = t.verified
+        mmExists = m.exists
+        mmVerified = m.verified
         val loaded = try { QwenRuntime.isLoaded() } catch (_: Throwable) { false }
         val vision = try { QwenRuntime.visionAvailable() } catch (_: Throwable) { false }
         modelStatus = "Text: ${modelStateText(t)} · Projector: ${modelStateText(m)} · loaded=$loaded vision=$vision · backend=${QwenRuntime.backend()}"
+        updateAiReport(prefs) { root ->
+            root.put("model", JSONObject()
+                .put("text", modelStateText(t))
+                .put("projector", modelStateText(m))
+                .put("text_bytes", if (t.exists) t.file.length() else 0L)
+                .put("projector_bytes", if (m.exists) m.file.length() else 0L)
+                .put("text_sha256", ModelManager.QWEN_TEXT.sha256)
+                .put("projector_sha256", ModelManager.QWEN_MMPROJ.sha256)
+                .put("loaded", loaded)
+                .put("vision", vision))
+        }
     }
-
-    LaunchedEffect(Unit) { refreshModelStatus() }
 
     fun runOcr(img: PreparedImage) {
         scope.launch {
@@ -196,14 +235,15 @@ fun OcrQwenPanel(prefs: Prefs) {
     }
 
     fun downloadModel(spec: ModelSpec) {
-        if (downloading.isNotBlank()) return
+        if (downloading.isNotBlank() || verifying) return
         downloading = spec.name
         error = ""
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    manager.download(
+                val res = withContext(Dispatchers.IO) {
+                    manager.ensureModel(
                         spec,
+                        allowDownloadIfMissing = true,
                         onProgress = { done, total ->
                             val pct = if (total > 0) (done * 100L / total) else 0L
                             handler.post {
@@ -212,16 +252,20 @@ fun OcrQwenPanel(prefs: Prefs) {
                         },
                         onMirror = { attempt, total ->
                             handler.post {
-                                modelStatus = if (total > 1) {
-                                    "Downloading ${spec.label} (source $attempt/$total)…"
-                                } else {
-                                    "Downloading ${spec.label}…"
-                                }
+                                modelStatus = if (total > 1) "Downloading ${spec.label} (source $attempt/$total)…"
+                                else "Downloading ${spec.label}…"
                             }
                         },
+                        onStatus = { msg -> handler.post { modelStatus = msg } },
                     )
                 }
-                refreshModelStatus()
+                if (res.ok) {
+                    refreshModelStatus()
+                    modelStatus = "${spec.label}: Installed ✓ — verified SHA-256 ${spec.sha256.take(12)}…"
+                } else {
+                    error = "Model install failed: ${res.error}"
+                    refreshModelStatus()
+                }
             } catch (e: Exception) {
                 error = "Download failed: ${e.message ?: e.javaClass.simpleName}"
                 refreshModelStatus()
@@ -231,20 +275,59 @@ fun OcrQwenPanel(prefs: Prefs) {
         }
     }
 
-    fun verifyModels() {
-        if (verifying) return
+    fun verifyModels(auto: Boolean = false) {
+        if (verifying || downloading.isNotBlank()) return
         verifying = true
-        error = ""
+        if (!auto) error = ""
         scope.launch {
+            val failures = ArrayList<String>()
+            val repaired = ArrayList<String>()
             try {
-                val ok = withContext(Dispatchers.IO) { manager.verifyAll() }
-                if (!ok) error = "One or more model files failed SHA-256 verification."
+                withContext(Dispatchers.IO) {
+                    for (spec in ModelManager.ALL) {
+                        val st = manager.state(spec)
+                        if (!st.exists) {
+                            if (!auto) failures.add("${spec.label}: not installed")
+                            continue
+                        }
+                        handler.post { modelStatus = "Verifying ${spec.label}…" }
+                        val res = manager.ensureModel(
+                            spec,
+                            allowDownloadIfMissing = false,
+                            onProgress = { done, total ->
+                                val pct = if (total > 0) (done * 100L / total) else 0L
+                                handler.post { modelStatus = "Repairing ${spec.label}: $pct% (${fmtMb(done)} / ${fmtMb(total)})" }
+                            },
+                            onMirror = { attempt, total ->
+                                handler.post { modelStatus = "Repairing ${spec.label} (source $attempt/$total)…" }
+                            },
+                            onStatus = { msg -> handler.post { modelStatus = msg } },
+                        )
+                        if (!res.ok) failures.add("${spec.label}: ${res.error}")
+                        else if (res.repaired) repaired.add(spec.label)
+                    }
+                }
+                if (failures.isNotEmpty()) error = "Verify/repair failed: ${failures.joinToString(" | ")}"
+                else if (repaired.isNotEmpty() && !auto) error = ""
             } catch (e: Exception) {
-                error = "Verify failed: ${e.message ?: e.javaClass.simpleName}"
+                if (!auto) error = "Verify failed: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 verifying = false
                 refreshModelStatus()
+                if (!auto && failures.isEmpty()) {
+                    modelStatus = if (repaired.isEmpty()) "Verified ✓ — models installed"
+                    else "Self-repaired and verified ✓: ${repaired.joinToString(", ")}"
+                }
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshModelStatus()
+        val t = manager.state(ModelManager.QWEN_TEXT)
+        val m = manager.state(ModelManager.QWEN_MMPROJ)
+        if ((t.exists && !t.verified) || (m.exists && !m.verified)) {
+            verifyModels(auto = true)
         }
     }
 
@@ -342,25 +425,40 @@ fun OcrQwenPanel(prefs: Prefs) {
             Text("Models: ${manager.dir.absolutePath}", color = AiDim, fontSize = 10.sp)
             Spacer(Modifier.height(8.dp))
 
-            Button(
-                onClick = { downloadModel(ModelManager.QWEN_TEXT) },
-                enabled = downloading.isBlank() && !qwenRunning,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = AiGold, contentColor = Color.Black),
-            ) { Text("Download Qwen3.5-0.8B text (563 MB)") }
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = { downloadModel(ModelManager.QWEN_MMPROJ) },
-                enabled = downloading.isBlank() && !qwenRunning,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Download vision projector (116 MB)") }
-            Spacer(Modifier.height(6.dp))
+            if (!textVerified) {
+                Button(
+                    onClick = { if (textExists) verifyModels() else downloadModel(ModelManager.QWEN_TEXT) },
+                    enabled = downloading.isBlank() && !verifying && !qwenRunning,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = AiGold, contentColor = Color.Black),
+                ) {
+                    Text(
+                        if (verifying) "Verifying…"
+                        else if (textExists) "Verify Qwen text model"
+                        else "Download & Install Qwen3.5-0.8B (563 MB)"
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            if (!mmVerified) {
+                OutlinedButton(
+                    onClick = { if (mmExists) verifyModels() else downloadModel(ModelManager.QWEN_MMPROJ) },
+                    enabled = downloading.isBlank() && !verifying && !qwenRunning,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (mmExists) "Verify vision projector"
+                        else "Download & Install vision projector (116 MB)"
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { verifyModels() },
                     enabled = !verifying && downloading.isBlank(),
                     modifier = Modifier.weight(1f),
-                ) { Text(if (verifying) "Verifying…" else "Verify files") }
+                ) { Text(if (verifying) "Verifying…" else "Verify") }
                 OutlinedButton(
                     onClick = { pickLauncher.launch("image/*") },
                     enabled = !ocrRunning && !qwenRunning,
@@ -447,8 +545,8 @@ fun OcrQwenPanel(prefs: Prefs) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Model files are not bundled in the APK. For adb side-load, copy the two GGUF files to " +
-                    "the Models path above, then tap Verify files.",
+                "Model files are not bundled in the APK. Tap Verify to check, repair or re-download a damaged file. " +
+                    "For adb side-load, copy the two GGUF files to the Models path above, then tap Verify.",
                 color = AiDim,
                 fontSize = 10.sp,
             )

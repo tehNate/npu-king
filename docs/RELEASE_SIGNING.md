@@ -25,6 +25,9 @@ Verify the signer and version:
 /opt/android-sdk/build-tools/35.0.0/aapt dump badging app/build/outputs/apk/release/app-release.apk | head -1
 ```
 
+The **0.8.1** release APK is `NPU-King-0.8.1-release.apk`
+(SHA-256 `a93601f829e6ee244c7f3a4af3e2a27dd7c3b6ee1b0e50046c8a58bbc91bd89c`, 30 MB), versionCode 12. Self-healing model verification (Verify button, auto-repair + GitHub backup re-download, explicit Installed state).
+
 The **0.8.0** release APK is `NPU-King-0.8.0-release.apk`
 (SHA-256 `e35e5a0f4d9436f861fbba94979fdb354e927d0244e065f0d9e2552228d829eb`, 30 MB), versionCode 11. It adds
 `DOC_OCR_ANALYZE` BatchDaddy document jobs: private input download, PDF page

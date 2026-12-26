@@ -27,6 +27,14 @@ data class ModelFileState(
     val verified: Boolean,
 )
 
+data class ModelRepairResult(
+    val ok: Boolean,
+    val installed: Boolean,
+    val repaired: Boolean,
+    val detail: String = "",
+    val error: String = "",
+)
+
 /**
  * Local model storage + verified downloader for Qwen3.5-0.8B (ggml-org GGUF).
  * Files live in the app-specific external files dir so they can also be
@@ -85,6 +93,30 @@ class ModelManager(private val context: Context) {
     fun verify(spec: ModelSpec): Boolean {
         val f = file(spec)
         if (!f.isFile || f.length() != spec.sizeBytes) return false
+        if (!hasGgufMagic(f)) return false
+        val sha = sha256File(f)
+        if (!sha.equals(spec.sha256, ignoreCase = true)) return false
+        writeMarker(spec, sha)
+        return true
+    }
+
+    fun verifyAll(): Boolean = ALL.all { verify(it) }
+
+    private fun hasGgufMagic(f: File): Boolean {
+        if (f.length() < 4) return false
+        val header = ByteArray(4)
+        return try {
+            f.inputStream().use { input ->
+                if (input.read(header) != 4) return false
+            }
+            header[0] == 'G'.code.toByte() && header[1] == 'G'.code.toByte() &&
+                header[2] == 'U'.code.toByte() && header[3] == 'F'.code.toByte()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun sha256File(f: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         f.inputStream().use { input ->
             val buf = ByteArray(1024 * 1024)
@@ -94,46 +126,117 @@ class ModelManager(private val context: Context) {
                 digest.update(buf, 0, n)
             }
         }
-        val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        if (!sha.equals(spec.sha256, ignoreCase = true)) return false
-        marker(spec).writeText(sha + "\n")
-        return true
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun verifyAll(): Boolean = ALL.all { verify(it) }
+    private fun writeMarker(spec: ModelSpec, sha: String) {
+        dir.mkdirs()
+        val tmp = File(dir, spec.name + ".sha256.tmp")
+        tmp.writeText(sha + "\n")
+        val target = marker(spec)
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            target.writeText(sha + "\n")
+            tmp.delete()
+        }
+    }
 
-    /** Blocking download with mirror fallback; call on Dispatchers.IO. Verifies SHA-256 before success. */
+    /**
+     * Verify a model and self-correct a corrupt/mismatched file:
+     * - existing valid file -> write marker, no download
+     * - existing mismatched/wrong-size/non-GGUF file -> delete it and re-download
+     *   automatically from the listed sources (Hugging Face then GitHub backup)
+     * - missing file -> only downloaded when [allowDownloadIfMissing] is true
+     */
+    fun ensureModel(
+        spec: ModelSpec,
+        allowDownloadIfMissing: Boolean = true,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+        onMirror: (attempt: Int, total: Int) -> Unit = { _, _ -> },
+        onStatus: (String) -> Unit = {},
+    ): ModelRepairResult {
+        dir.mkdirs()
+        val target = file(spec)
+        var hadExisting = target.isFile
+        var repairReason = ""
+        if (target.isFile) {
+            if (target.length() == spec.sizeBytes && hasGgufMagic(target)) {
+                onStatus("Verifying ${spec.name} (SHA-256)…")
+                val sha = sha256File(target)
+                if (sha.equals(spec.sha256, ignoreCase = true)) {
+                    writeMarker(spec, sha)
+                    return ModelRepairResult(true, installed = true, repaired = false, detail = "verified")
+                }
+                repairReason = "SHA-256 mismatch (got ${sha.take(16)}…)"
+            } else if (target.length() != spec.sizeBytes) {
+                repairReason = "size mismatch (got ${target.length()} expected ${spec.sizeBytes})"
+            } else {
+                repairReason = "invalid GGUF header"
+            }
+            // Self-heal: remove the corrupt file and any stale marker.
+            target.delete()
+            marker(spec).delete()
+            onStatus("${spec.label}: $repairReason — repairing from backup…")
+        }
+        if (!hadExisting && !allowDownloadIfMissing) {
+            return ModelRepairResult(false, installed = false, repaired = false, error = "${spec.label} is not installed. Download it first.")
+        }
+        val errors = ArrayList<String>()
+        for (round in 1..2) {
+            for ((index, url) in spec.urls.withIndex()) {
+                onMirror((round - 1) * spec.urls.size + index + 1, spec.urls.size * 2)
+                try {
+                    downloadFrom(spec, url, onProgress, onStatus)
+                    return ModelRepairResult(
+                        ok = true,
+                        installed = true,
+                        repaired = hadExisting,
+                        detail = if (hadExisting) "repaired and verified" else "downloaded and verified",
+                    )
+                } catch (e: Exception) {
+                    if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
+                    marker(spec).delete()
+                    File(dir, spec.name + ".part").delete()
+                    errors += "${hostOf(url)}: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+        }
+        val prefix = if (repairReason.isNotEmpty()) "repair failed after $repairReason; " else ""
+        return ModelRepairResult(
+            false,
+            installed = false,
+            repaired = false,
+            error = "${prefix}all sources failed (${errors.joinToString("; ")})",
+        )
+    }
+
+    /** Backwards-compatible blocking download; verifies and self-corrects. */
+    @Deprecated("Use ensureModel")
     fun download(
         spec: ModelSpec,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
         onMirror: (attempt: Int, total: Int) -> Unit = { _, _ -> },
     ): Boolean {
-        dir.mkdirs()
-        val errors = ArrayList<String>()
-        for ((index, url) in spec.urls.withIndex()) {
-            onMirror(index + 1, spec.urls.size)
-            try {
-                downloadFrom(spec, url, onProgress)
-                return true
-            } catch (e: Exception) {
-                if (e is InterruptedException || e is java.util.concurrent.CancellationException) throw e
-                marker(spec).delete()
-                File(dir, spec.name + ".part").delete()
-                errors += "${hostOf(url)}: ${e.message ?: e.javaClass.simpleName}"
-            }
-        }
-        throw IllegalStateException("all sources failed (${errors.joinToString("; ")})")
+        val res = ensureModel(spec, true, onProgress, onMirror)
+        if (!res.ok) throw IllegalStateException(res.error)
+        return true
     }
 
     private fun hostOf(url: String): String =
         runCatching { java.net.URI(url).host }.getOrNull() ?: url
 
-    private fun downloadFrom(spec: ModelSpec, url: String, onProgress: (downloaded: Long, total: Long) -> Unit) {
+    private fun downloadFrom(
+        spec: ModelSpec,
+        url: String,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+        onStatus: (String) -> Unit,
+    ) {
         val target = file(spec)
         val part = File(dir, spec.name + ".part")
         marker(spec).delete()
         part.delete()
-        val request = Request.Builder().url(url).header("User-Agent", "NPU-King/0.7.1").build()
+        onStatus("Downloading ${spec.name}…")
+        val request = Request.Builder().url(url).header("User-Agent", "NPU-King/0.8.1").build()
         client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} downloading ${spec.name}")
             val body = resp.body ?: throw IllegalStateException("empty response body")
@@ -165,7 +268,12 @@ class ModelManager(private val context: Context) {
             part.delete()
             throw IllegalStateException("size mismatch: got $got expected ${spec.sizeBytes}")
         }
-        if (!verifyFileHash(part, spec.sha256)) {
+        if (!hasGgufMagic(part)) {
+            part.delete()
+            throw IllegalStateException("invalid GGUF header (downloaded file is not a model)")
+        }
+        onStatus("Verifying SHA-256 ${spec.name}…")
+        if (!sha256File(part).equals(spec.sha256, ignoreCase = true)) {
             part.delete()
             throw IllegalStateException("SHA-256 mismatch for ${spec.name}")
         }
@@ -174,20 +282,12 @@ class ModelManager(private val context: Context) {
             part.copyTo(target, overwrite = true)
             part.delete()
         }
-        marker(spec).writeText(spec.sha256 + "\n")
-    }
-
-    private fun verifyFileHash(f: File, expected: String): Boolean {
-        val digest = MessageDigest.getInstance("SHA-256")
-        f.inputStream().use { input ->
-            val buf = ByteArray(1024 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                digest.update(buf, 0, n)
-            }
+        // Re-verify the final path before marking installed (catches truncated/moved files).
+        if (target.length() != spec.sizeBytes || !sha256File(target).equals(spec.sha256, ignoreCase = true)) {
+            target.delete()
+            marker(spec).delete()
+            throw IllegalStateException("final verification failed after move for ${spec.name}")
         }
-        val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        return sha.equals(expected, ignoreCase = true)
+        writeMarker(spec, spec.sha256)
     }
 }

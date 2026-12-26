@@ -122,6 +122,14 @@ a few seconds. Vision requires both files verified.
   available on the build host (no KVM).
 - Custom training/fine-tuning is on the roadmap; see `docs/TRAINING_TODO.md`.
 
+## Verification (2026-12-26)
+
+- **0.8.1:** Gradle `./gradlew test assembleRelease` → BUILD SUCCESSFUL; APK
+  `NPU-King-0.8.1-release.apk` (30 MB), versionCode 12, versionName 0.8.1,
+  SHA-256 `a93601f829e6ee244c7f3a4af3e2a27dd7c3b6ee1b0e50046c8a58bbc91bd89c`, same release signer. Model Manager self-heals corrupt
+  files: Verify checks size, GGUF header and SHA-256, deletes mismatches, retries
+  Hugging Face + GitHub backup and re-verifies the final file.
+
 ## Verification (2026-12-22)
 
 - **0.8.0:** Gradle `./gradlew test assembleRelease` → BUILD SUCCESSFUL; APK
