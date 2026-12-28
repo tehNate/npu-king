@@ -60,10 +60,10 @@ private val ChatRed = Color(0xFFF85149)
 private val ChatGreen = Color(0xFF3FB950)
 private val ChatBlue = Color(0xFF58A6FF)
 
-private const val CHAT_SPEC_VERSION = "0.9.0"
+private const val CHAT_SPEC_VERSION = "0.11.0"
 
 private val CHAT_SCHEMA =
-    "BatchPlan v1 JSON: {\"version\":1,\"title\":str,\"summary\":str,\"company_slug\":str," +
+    "BatchPlan v1 JSON: {\"version\":1,\"title\":str,\"summary\":str,\"category\":\"ocr|research|data_compilation|crawling|data_extraction|summarization|classification|translation|model_evaluation|model_training|general_inference|compute_benchmark\",\"automation_mode\":\"one_shot|standing|scheduled|crawler\",\"company_slug\":str," +
         "\"inputs\":[{\"id\":str,\"kind\":\"items\"|\"files\"|\"text\",\"label\":str,\"hint\":str}]," +
         "\"stages\":[{\"id\":str,\"name\":str,\"job_type\":\"LLM_GENERATE\"|\"DOC_OCR_ANALYZE\"," +
         "\"mode\":\"feed\"|\"batch\",\"input_ref\":str?,\"items\":[str]?," +

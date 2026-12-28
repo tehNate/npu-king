@@ -146,6 +146,7 @@ class WorkerService : Service() {
                     capabilities = workerCapabilities(),
                     appVersion = appVersion(),
                     models = workerModels(),
+                    accountToken = prefs.accountToken,
                 )
                 if (reg.workerId.isBlank() || reg.apiToken.isBlank()) {
                     throw ApiException(0, "Tracker returned no worker id/token")
@@ -429,6 +430,7 @@ class WorkerService : Service() {
                             capabilities = workerCapabilities(),
                             appVersion = appVersion(),
                             models = workerModels(),
+                            accountToken = prefs.accountToken,
                         )
                         prefs.lastHeartbeat = System.currentTimeMillis()
                     }

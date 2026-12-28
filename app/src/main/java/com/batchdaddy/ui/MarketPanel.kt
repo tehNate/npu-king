@@ -1,6 +1,8 @@
 package com.batchdaddy.ui
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -226,9 +228,14 @@ fun MarketPanel(prefs: Prefs) {
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MkCard)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("BatchBay — Projects, Cart & ModelDock", fontWeight = FontWeight.Bold, color = MkGold, fontSize = 16.sp)
-            Text("Browse joinable projects and pools, redeem private-project invite codes, add work to your cart (queue), and download pool/public models from ModelDock. No payments.", color = MkDim, fontSize = 12.sp)
+            Text("Browse joinable projects and pools by job type (OCR, Research, Data Compilation, Crawling, …), redeem private-project invite codes, add work to your cart (queue), and download pool/public models from ModelDock. No payments.", color = MkDim, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { refresh() }, enabled = !busy) { Text(if (busy) "Loading…" else "Refresh", fontSize = 12.sp) }
+                OutlinedButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(prefs.serverUrl.trimEnd('/') + "/profile")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {}
+                }) { Text("My profile ↗", fontSize = 12.sp) }
             }
             Text(status, color = MkDim, fontSize = 12.sp)
 
@@ -262,7 +269,8 @@ fun MarketPanel(prefs: Prefs) {
                     val inCart = p.optBoolean("joined", false)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("${p.optString("title")} [${p.optString("visibility")}]", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text("${p.optString("pool_name", p.optString("pool_slug", "—"))} · ${String.format(Locale.US, "%.2f", p.optDouble("reward_per_task", 0.0))} ${p.optString("coin_symbol", "BATCH")}/task · ${p.optInt("tasks_done", 0)}/${p.optInt("tasks_total", 0)} tasks · ${p.optString("join_policy")}",
+                        Text("type: ${p.optString("category", "general_inference")} · ${p.optString("automation_mode", "one_shot")} · ${p.optString("join_policy")}", color = MkGold, fontSize = 11.sp)
+                        Text("${p.optString("pool_name", p.optString("pool_slug", "—"))} · ${String.format(Locale.US, "%.2f", p.optDouble("reward_per_task", 0.0))} ${p.optString("coin_symbol", "BATCH")}/task · ${p.optInt("tasks_done", 0)}/${p.optInt("tasks_total", 0)} tasks",
                             color = MkDim, fontSize = 11.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val pid = p.optString("id")

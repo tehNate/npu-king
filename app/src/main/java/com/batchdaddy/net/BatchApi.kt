@@ -143,6 +143,7 @@ class BatchApi(baseUrl: String) {
         capabilities: List<String> = emptyList(),
         appVersion: String = "",
         models: Map<String, Boolean> = emptyMap(),
+        accountToken: String = "",
     ): RegisterResult {
         val npuJson = JSONObject()
             .put("chipset", npu.chipset)
@@ -164,6 +165,7 @@ class BatchApi(baseUrl: String) {
             .put("capabilities", org.json.JSONArray(capabilities))
             .put("app_version", appVersion)
             .put("models", JSONObject(models as Map<*, *>))
+        if (accountToken.isNotBlank()) body.put("account_token", accountToken)
         val out = post("/api/worker/register", body)
         return RegisterResult(
             workerId = out.optString("worker_id"),
@@ -264,6 +266,7 @@ class BatchApi(baseUrl: String) {
         capabilities: List<String> = emptyList(),
         appVersion: String = "",
         models: Map<String, Boolean> = emptyMap(),
+        accountToken: String = "",
     ) {
         val body = JSONObject()
             .put("worker_id", workerId)
@@ -277,6 +280,7 @@ class BatchApi(baseUrl: String) {
             .put("capabilities", org.json.JSONArray(capabilities))
             .put("app_version", appVersion)
             .put("models", JSONObject(models as Map<*, *>))
+        if (accountToken.isNotBlank()) body.put("account_token", accountToken)
         post("/api/worker/heartbeat", body)
     }
 
