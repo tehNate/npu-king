@@ -434,6 +434,10 @@ fun NpuKingScreen(
 
         Spacer(Modifier.height(14.dp))
 
+        ChatPanel(prefs)
+
+        Spacer(Modifier.height(14.dp))
+
         NpuCard(probeInfo)
         Spacer(Modifier.height(14.dp))
         DeviceCard(appVersion)
@@ -552,6 +556,7 @@ fun NpuKingScreen(
         Spacer(Modifier.height(16.dp))
         Text(
             "0.8.1: self-healing model Verify (auto-repairs SHA/size mismatch and re-downloads), explicit Installed state. " +
+                "0.9.0: BatchDaddy Chat (local Qwen + BATCH-paid tracker turns) and AI BatchPlan deploy. " +
                 "0.8.0: document OCR + Qwen analysis jobs (PDF/image input over the worker API). " +
                 "0.7.1: Qwen model downloads fall back to the GitHub npu-king-models backup. " +
                 "0.7.0: deterministic int32 matmul (verifiable hash), TFLite MobileNet with an " +

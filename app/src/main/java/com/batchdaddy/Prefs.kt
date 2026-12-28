@@ -114,6 +114,24 @@ class Prefs(context: Context) {
         get() = sp.getInt("pending_results", 0)
         set(value) = sp.edit().putInt("pending_results", value.coerceAtLeast(0)).apply()
 
+    /** CoCo account token for BATCH chat / paid jobs (from the device-link flow). */
+    var accountToken: String
+        get() = sp.getString("account_token", "") ?: ""
+        set(value) = sp.edit().putString("account_token", value.trim()).apply()
+
+    /** "local" = on-device Qwen (free) | "tracker" = paid BATCH chat on tracker workers. */
+    var chatMode: String
+        get() = sp.getString("chat_mode", "local") ?: "local"
+        set(value) = sp.edit().putString("chat_mode", value).apply()
+
+    var chatMaxTokens: Int
+        get() = sp.getInt("chat_max_tokens", 512).coerceIn(64, 1024)
+        set(value) = sp.edit().putInt("chat_max_tokens", value.coerceIn(64, 1024)).apply()
+
+    var chatHistoryJson: String
+        get() = sp.getString("chat_history_json", "") ?: ""
+        set(value) = sp.edit().putString("chat_history_json", value).apply()
+
     /** Last OCR / Qwen test summary JSON, included in the exported device report. */
     var aiReportJson: String
         get() = sp.getString("ai_report_json", "") ?: ""

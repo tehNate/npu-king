@@ -6,12 +6,14 @@ NPU King runs a real, deterministic compute kernel and a real TFLite model on
 Android phones, reports what actually ran, and connects to a
 [BatchDaddy](https://github.com/tehNate/batch-daddy) tracker as a compute worker.
 
-> **Status:** `0.8.1` (versionCode 12). The package ID is still
+> **Status:** `0.9.0` (versionCode 13). The package ID is still
 > `com.batchdaddy` for upgrade continuity with the 0.2.x worker. The label and
 > product are NPU King. Release APKs are signed with the production NPU King
 > release key; debug builds remain for local development only.
 >
-> **0.8.1 adds:** self-healing model verification — explicit Installed state, **Verify** button and automatic repair/download from the GitHub backup mirror when a SHA-256/size/header mismatch is found.
+> **0.9.0 adds — BatchDaddy Chat:** a Chat panel (below OCR & Qwen) with **Local Qwen** (on-device, free, streamed tokens, Stop, saved history) and **BATCH → tracker** mode (each turn is paid from your prepaid BATCH credit, no rate limits; link your CoCo account with the device-link browser flow or pay from the shared web balance). Assistant replies with `batchplan` blocks render as Plan Cards: fill items, **Validate & estimate**, **Deploy** to the tracker, and see project status/outputs. New native JNI multi-turn streaming/cancel chat API (`nativeChat`), `BatchApi.rawRequest`, `Prefs.accountToken/chatMode/chatHistoryJson`. APK SHA-256 `116a77ca0e20336524dcb2e1a5da8ece24d88299353fe7f300579849b4c41515`.
+>
+> **0.8.1 added:** self-healing model verification — explicit Installed state, **Verify** button and automatic repair/download from the GitHub backup mirror when a SHA-256/size/header mismatch is found.
 >
 > **0.8.0 added:** BatchDaddy document jobs (`DOC_OCR_ANALYZE`) — PDF/image
 > input download, Android `PdfRenderer` page rendering + ML Kit OCR, optional

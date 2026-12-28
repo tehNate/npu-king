@@ -36,6 +36,11 @@ data class RemoteTask(
 
 data class WorkerStats(val pendingBatch: Double, val uptimeSeconds: Double, val online: Boolean)
 
+/** Raw HTTP result for chat / plan / project endpoints (never throws on HTTP errors). */
+data class RawResponse(val status: Int, val body: JSONObject) {
+    val ok: Boolean get() = status in 200..299
+}
+
 /**
  * Acknowledgement for `POST /api/worker/result`.
  *
@@ -169,6 +174,42 @@ class BatchApi(baseUrl: String) {
 
     /** Quick connectivity check used by the Connect screen. */
     fun health(): JSONObject = get("/api/health")
+
+    /**
+     * Generic REST call returning status + JSON body without throwing on HTTP errors.
+     * Used by ChatPanel for /api/chat, /api/plans, /api/projects and /api/credits endpoints.
+     */
+    fun rawRequest(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): RawResponse {
+        fun once(base: String): RawResponse {
+            val builder = Request.Builder().url(base + path)
+            for ((k, v) in headers) builder.header(k, v)
+            when (method.uppercase()) {
+                "POST" -> builder.post((body ?: JSONObject()).toString().toRequestBody(JSON))
+                "PUT" -> builder.put((body ?: JSONObject()).toString().toRequestBody(JSON))
+                "DELETE" -> builder.delete()
+                else -> builder.get()
+            }
+            client.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val obj = try {
+                    if (text.isBlank()) JSONObject() else JSONObject(text)
+                } catch (_: Exception) {
+                    JSONObject().put("raw", text)
+                }
+                return RawResponse(resp.code, obj)
+            }
+        }
+        return try {
+            once(root)
+        } catch (e: IOException) {
+            if (fallbackRoot != null && e !is ApiException) once(fallbackRoot) else throw e
+        }
+    }
 
     /**
      * Opt this worker into a company pool. The tracker verifies the worker

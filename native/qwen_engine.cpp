@@ -42,6 +42,8 @@ struct Engine {
     int n_ctx = 4096;
     int n_batch = 1024;
     int n_threads = 4;
+    int n_gpu_layers = 0;
+    std::string backend_name = "cpu";
     bool vision = false;
     bool initialized = false;
 };
@@ -119,6 +121,40 @@ std::string buildChatPrompt(const std::string& userPrompt,
     return applied.prompt.str();
 }
 
+std::string buildChatPromptMessages(const std::vector<coco::QwenChatMessage>& messages) {
+    common_chat_templates_inputs inputs;
+    inputs.use_jinja = true;
+    inputs.add_generation_prompt = true;
+    inputs.add_bos = false;
+    inputs.add_eos = false;
+    inputs.enable_thinking = false;
+    inputs.reasoning_format = COMMON_REASONING_FORMAT_NONE;
+    for (const auto& m : messages) {
+        common_chat_msg msg;
+        msg.role = m.role.empty() ? "user" : m.role;
+        msg.content = m.content;
+        inputs.messages.push_back(msg);
+    }
+    auto applied = common_chat_templates_apply(g.tmpls.get(), inputs);
+    return applied.prompt.str();
+}
+
+size_t completeUtf8Len(const std::string& s) {
+    size_t i = 0, n = s.size();
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i];
+        size_t len = 1;
+        if ((c & 0x80) == 0) len = 1;
+        else if ((c & 0xE0) == 0xC0) len = 2;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xF8) == 0xF0) len = 4;
+        else { i++; continue; }
+        if (i + len > n) break;
+        i += len;
+    }
+    return i;
+}
+
 bool decodeTokens(llama_context* ctx, int n_batch, const std::vector<llama_token>& tokens, llama_pos startPos, bool logitsLast) {
     common_batch batch(ctx);
     const int n = (int)tokens.size();
@@ -144,7 +180,9 @@ std::string sampleLoop(llama_context* ctx,
                        float temperature,
                        float topP,
                        int& outGenerated,
-                       double& outGenMs) {
+                       double& outGenMs,
+                       const coco::QwenTokenCallback* onToken = nullptr,
+                       bool* outCancelled = nullptr) {
     common_params_sampling sp;
     sp.seed = 42;
     sp.temp = temperature;
@@ -160,6 +198,7 @@ std::string sampleLoop(llama_context* ctx,
     common_batch batch(ctx);
     std::vector<llama_token> generated;
     generated.reserve(maxTokens);
+    std::string pendingUtf8;
     const auto t0 = ggml_time_us();
     int count = 0;
 
@@ -170,6 +209,19 @@ std::string sampleLoop(llama_context* ctx,
         generated.push_back(id);
         count++;
 
+        if (onToken && *onToken) {
+            pendingUtf8 += common_token_to_piece(vocab, id, false);
+            const size_t cut = completeUtf8Len(pendingUtf8);
+            if (cut > 0) {
+                std::string delta = pendingUtf8.substr(0, cut);
+                pendingUtf8.erase(0, cut);
+                if (!(*onToken)(delta)) {
+                    if (outCancelled) *outCancelled = true;
+                    break;
+                }
+            }
+        }
+
         batch.clear();
         batch.add(id, n_past++, 0, true);
         if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
@@ -177,6 +229,10 @@ std::string sampleLoop(llama_context* ctx,
             throw std::runtime_error("decode failed during generation");
         }
         if (i + 1 >= maxTokens) break;
+    }
+    if (onToken && *onToken && !pendingUtf8.empty()) {
+        const bool wasCancelled = outCancelled && *outCancelled;
+        if (!wasCancelled) (*onToken)(pendingUtf8);
     }
     outGenMs = (ggml_time_us() - t0) / 1000.0;
     outGenerated = count;
@@ -189,11 +245,13 @@ std::string sampleLoop(llama_context* ctx,
 
 namespace coco {
 
-QwenLoadResult qwenLoad(const std::string& modelPath,
-                        const std::string& mmprojPath,
-                        int nCtx,
-                        int nThreads,
-                        int nBatch) {
+QwenLoadResult qwenLoadEx(const std::string& modelPath,
+                          const std::string& mmprojPath,
+                          int nCtx,
+                          int nThreads,
+                          int nBatch,
+                          int nGpuLayers,
+                          const std::string& backendName) {
     std::lock_guard<std::mutex> lock(g.mu);
     QwenLoadResult res;
 
@@ -213,9 +271,11 @@ QwenLoadResult qwenLoad(const std::string& modelPath,
     g.n_ctx = std::max(512, std::min(nCtx, 16384));
     g.n_batch = std::max(128, std::min(nBatch, 512));
     g.n_threads = std::max(1, std::min(nThreads, 16));
+    g.n_gpu_layers = std::max(0, nGpuLayers);
+    g.backend_name = backendName.empty() ? "cpu" : backendName;
 
     llama_model_params modelParams = llama_model_default_params();
-    modelParams.n_gpu_layers = 0;
+    modelParams.n_gpu_layers = g.n_gpu_layers;
 
     g.model = llama_model_load_from_file(modelPath.c_str(), modelParams);
     if (!g.model) {
@@ -253,7 +313,7 @@ QwenLoadResult qwenLoad(const std::string& modelPath,
 
     if (!mmprojPath.empty()) {
         mtmd_context_params mp = mtmd_context_params_default();
-        mp.use_gpu = false;
+        mp.use_gpu = g.n_gpu_layers > 0;
         mp.print_timings = false;
         mp.n_threads = g.n_threads;
         mp.warmup = false;
@@ -276,7 +336,7 @@ QwenLoadResult qwenLoad(const std::string& modelPath,
     llama_model_desc(g.model, desc, sizeof(desc));
     const double paramsB = double(llama_model_n_params(g.model)) / 1e9;
     std::ostringstream info;
-    info << "{\"ok\":true,\"backend\":\"CPU\",\"description\":\"" << jsonEscape(desc)
+    info << "{\"ok\":true,\"backend\":\"" << jsonEscape(g.backend_name) << "\",\"description\":\"" << jsonEscape(desc)
          << "\",\"params_b\":" << paramsB
          << ",\"n_ctx\":" << g.n_ctx
          << ",\"n_threads\":" << g.n_threads
@@ -428,7 +488,7 @@ std::string qwenGenerate(const std::string& prompt,
             << ",\"prompt_ms\":" << promptMs
             << ",\"gen_ms\":" << genMs
             << ",\"tokens_per_sec\":" << tps
-            << ",\"backend\":\"CPU\""
+            << ",\"backend\":\"" << jsonEscape(g.backend_name) << "\""
             << ",\"vision\":" << (withImage ? "true" : "false") << "}";
         return out.str();
     } catch (const std::exception& e) {
@@ -438,9 +498,70 @@ std::string qwenGenerate(const std::string& prompt,
     }
 }
 
+QwenChatResult qwenChat(const std::vector<QwenChatMessage>& messages,
+                        const QwenChatOptions& options,
+                        const QwenTokenCallback& onToken) {
+    QwenChatResult res;
+    std::lock_guard<std::mutex> lock(g.mu);
+    auto fail = [&](const std::string& e) {
+        res.ok = false;
+        res.error = e;
+        res.statsJson = formatJsonError(e);
+        return res;
+    };
+    if (!g.model || !g.ctx || !g.vocab || !g.tmpls) return fail("model not loaded");
+    if (messages.empty()) return fail("no messages");
+    const int maxTokens = std::max(1, std::min(options.maxTokens, 1024));
+    const float temperature = std::max(0.0f, std::min(options.temperature, 2.0f));
+    const float topP = std::max(0.05f, std::min(options.topP, 1.0f));
+    try {
+        const std::string formatted = buildChatPromptMessages(messages);
+        std::vector<llama_token> tokens = common_tokenize(g.ctx, formatted, false, true);
+        if (tokens.empty()) return fail("prompt tokenized to zero tokens");
+        const int budget = std::max(64, g.n_ctx - maxTokens - 16);
+        if ((int)tokens.size() > budget) {
+            tokens.erase(tokens.begin(), tokens.begin() + ((int)tokens.size() - budget));
+        }
+        const auto tStart = ggml_time_us();
+        llama_memory_clear(llama_get_memory(g.ctx), true);
+        const auto tEval = ggml_time_us();
+        if (!decodeTokens(g.ctx, g.n_batch, tokens, 0, true)) return fail("prompt decode failed");
+        const double promptMs = (ggml_time_us() - tEval) / 1000.0;
+        int generatedTokens = 0;
+        double genMs = 0.0;
+        bool cancelled = false;
+        const QwenTokenCallback* cb = onToken ? &onToken : nullptr;
+        const std::string text = sampleLoop(g.ctx, g.vocab, g.n_batch, (llama_pos)tokens.size(), maxTokens,
+                                            temperature, topP, generatedTokens, genMs, cb, &cancelled);
+        const double totalMs = (ggml_time_us() - tStart) / 1000.0;
+        const double tps = genMs > 0.0 ? (generatedTokens / (genMs / 1000.0)) : 0.0;
+        QWEN_LOGI("chat generated %d tokens (prompt %d) in %.1f ms (%.2f tok/s)%s",
+                  generatedTokens, (int)tokens.size(), totalMs, tps, cancelled ? " [cancelled]" : "");
+        res.ok = true;
+        res.cancelled = cancelled;
+        res.text = text;
+        std::ostringstream out;
+        out << "{\"ok\":true,\"text\":\"" << jsonEscape(text) << "\""
+            << ",\"prompt_tokens\":" << tokens.size()
+            << ",\"generated_tokens\":" << generatedTokens
+            << ",\"prompt_ms\":" << promptMs
+            << ",\"gen_ms\":" << genMs
+            << ",\"tokens_per_sec\":" << tps
+            << ",\"backend\":\"" << jsonEscape(g.backend_name) << "\""
+            << ",\"cancelled\":" << (cancelled ? "true" : "false")
+            << ",\"prompt_chars\":" << formatted.size() << "}";
+        res.statsJson = out.str();
+        return res;
+    } catch (const std::exception& e) {
+        return fail(std::string("generation error: ") + e.what());
+    } catch (...) {
+        return fail("generation error: unknown exception");
+    }
+}
+
 std::string qwenBackend() {
     std::lock_guard<std::mutex> lock(g.mu);
-    return "CPU";
+    return g.backend_name;
 }
 
 bool qwenLoaded() {
@@ -451,6 +572,14 @@ bool qwenLoaded() {
 bool qwenVisionAvailable() {
     std::lock_guard<std::mutex> lock(g.mu);
     return g.mtmd != nullptr;
+}
+
+QwenLoadResult qwenLoad(const std::string& modelPath,
+                        const std::string& mmprojPath,
+                        int nCtx,
+                        int nThreads,
+                        int nBatch) {
+    return qwenLoadEx(modelPath, mmprojPath, nCtx, nThreads, nBatch, 0, "cpu");
 }
 
 } // namespace coco

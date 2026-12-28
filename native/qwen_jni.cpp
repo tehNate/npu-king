@@ -123,3 +123,50 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_batchdaddy_llm_QwenEngine_nativeVisionAvailable(JNIEnv*, jobject) {
     return coco::qwenVisionAvailable() ? JNI_TRUE : JNI_FALSE;
 }
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_batchdaddy_llm_QwenEngine_nativeChat(JNIEnv* env, jobject, jobjectArray jRoles, jobjectArray jContents,
+                                              jint maxTokens, jfloat temperature, jfloat topP, jobject callback) {
+    try {
+        const jsize n = jRoles ? env->GetArrayLength(jRoles) : 0;
+        std::vector<coco::QwenChatMessage> msgs;
+        msgs.reserve((size_t)n);
+        for (jsize i = 0; i < n; i++) {
+            auto jr = (jstring)env->GetObjectArrayElement(jRoles, i);
+            auto jc = (jstring)env->GetObjectArrayElement(jContents, i);
+            coco::QwenChatMessage m;
+            m.role = jstringToUtf8(env, jr);
+            m.content = jstringToUtf8(env, jc);
+            if (jr) env->DeleteLocalRef(jr);
+            if (jc) env->DeleteLocalRef(jc);
+            msgs.push_back(std::move(m));
+        }
+        coco::QwenChatOptions opts;
+        opts.maxTokens = maxTokens;
+        opts.temperature = temperature;
+        opts.topP = topP;
+        jmethodID onTokenMid = nullptr;
+        if (callback) {
+            jclass cls = env->GetObjectClass(callback);
+            onTokenMid = env->GetMethodID(cls, "onToken", "(Ljava/lang/String;)Z");
+            env->DeleteLocalRef(cls);
+        }
+        coco::QwenTokenCallback cb = nullptr;
+        if (callback && onTokenMid) {
+            cb = [env, callback, onTokenMid](const std::string& delta) -> bool {
+                jstring js = utf8ToJstring(env, delta);
+                jboolean keep = env->CallBooleanMethod(callback, onTokenMid, js);
+                env->DeleteLocalRef(js);
+                if (env->ExceptionCheck()) { env->ExceptionClear(); return false; }
+                return keep == JNI_TRUE;
+            };
+        }
+        auto res = coco::qwenChat(msgs, opts, cb);
+        return utf8ToJstring(env, res.statsJson.empty()
+            ? std::string("{\"ok\":false,\"error\":\"native chat failed\"}") : res.statsJson);
+    } catch (const std::exception& e) {
+        return utf8ToJstring(env, std::string("{\"ok\":false,\"error\":\"native chat exception\"}"));
+    } catch (...) {
+        return utf8ToJstring(env, "{\"ok\":false,\"error\":\"native chat failed\"}");
+    }
+}

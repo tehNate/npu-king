@@ -36,5 +36,7 @@ if [ -z "$SO" ]; then
 fi
 mkdir -p "$ROOT/app/src/main/jniLibs/arm64-v8a"
 cp "$SO" "$ROOT/app/src/main/jniLibs/arm64-v8a/libcoco_qwen.so"
+STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+if [ -x "$STRIP" ]; then "$STRIP" --strip-unneeded "$ROOT/app/src/main/jniLibs/arm64-v8a/libcoco_qwen.so"; fi
 echo "copied $SO -> $ROOT/app/src/main/jniLibs/arm64-v8a/libcoco_qwen.so"
 ls -lh "$ROOT/app/src/main/jniLibs/arm64-v8a/libcoco_qwen.so"

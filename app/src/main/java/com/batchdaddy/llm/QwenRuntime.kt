@@ -44,6 +44,19 @@ object QwenRuntime {
         imagePath = imagePath,
     )
 
+    /**
+     * Multi-turn chat (same serialized engine monitor as generate/load).
+     * [onToken] is invoked on the calling thread; return false to stop.
+     */
+    @Synchronized
+    fun chat(
+        messages: List<Pair<String, String>>,
+        maxTokens: Int = 512,
+        temperature: Float = 0.3f,
+        topP: Float = 0.9f,
+        onToken: QwenTokenCallback? = null,
+    ): QwenGeneration = engine.chat(messages, maxTokens, temperature, topP, onToken)
+
     @Synchronized
     fun backend(): String = engine.backend
 

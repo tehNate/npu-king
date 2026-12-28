@@ -27,6 +27,11 @@ data class QwenGeneration(
     val rawJson: String = "",
 )
 
+/** Streaming callback: return false to cancel generation. Called on the generation thread. */
+fun interface QwenTokenCallback {
+    fun onToken(delta: String): Boolean
+}
+
 /**
  * JNI wrapper around libcoco_qwen (llama.cpp v1.2.0 + libmtmd).
  * CPU-only inference; this class never claims NPU execution.
@@ -37,6 +42,10 @@ class QwenEngine {
     private external fun nativeGenerate(
         prompt: String, systemPrompt: String, maxTokens: Int,
         temperature: Float, topP: Float, withImage: Boolean, imagePath: String,
+    ): String
+    private external fun nativeChat(
+        roles: Array<String>, contents: Array<String>, maxTokens: Int,
+        temperature: Float, topP: Float, callback: QwenTokenCallback?,
     ): String
     private external fun nativeBackend(): String
     private external fun nativeLoaded(): Boolean
@@ -110,6 +119,44 @@ class QwenEngine {
             )
         } catch (_: Exception) {
             QwenGeneration(false, "", raw.ifBlank { "invalid native response" }, rawJson = raw)
+        }
+    }
+
+    /**
+     * Multi-turn chat with optional token streaming and cancellation.
+     * Messages are (role, content) pairs: system / user / assistant.
+     */
+    fun chat(
+        messages: List<Pair<String, String>>,
+        maxTokens: Int = 512,
+        temperature: Float = 0.3f,
+        topP: Float = 0.9f,
+        onToken: QwenTokenCallback? = null,
+    ): QwenGeneration {
+        val roles = Array(messages.size) { messages[it].first }
+        val contents = Array(messages.size) { messages[it].second }
+        val raw = try {
+            nativeChat(roles, contents, maxTokens, temperature, topP, onToken)
+        } catch (e: Throwable) {
+            return QwenGeneration(false, "", e.message ?: "native chat failed")
+        }
+        return try {
+            val j = JSONObject(raw)
+            QwenGeneration(
+                ok = j.optBoolean("ok", false),
+                text = j.optString("text", ""),
+                error = j.optString("error", ""),
+                promptTokens = j.optInt("prompt_tokens", 0),
+                generatedTokens = j.optInt("generated_tokens", 0),
+                promptMs = j.optDouble("prompt_ms", 0.0),
+                genMs = j.optDouble("gen_ms", 0.0),
+                tokensPerSec = j.optDouble("tokens_per_sec", 0.0),
+                backend = j.optString("backend", "CPU"),
+                vision = false,
+                rawJson = raw,
+            )
+        } catch (_: Exception) {
+            QwenGeneration(false, "", raw.ifBlank { "invalid native chat response" }, rawJson = raw)
         }
     }
 
