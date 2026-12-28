@@ -19,8 +19,8 @@ android {
         applicationId = "com.batchdaddy"
         minSdk = 26  // Android 8+ for NNAPI
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.9.0"
+        versionCode = 14
+        versionName = "0.10.0"
 
         ndk {
             // Qwen native library ships arm64-v8a only.

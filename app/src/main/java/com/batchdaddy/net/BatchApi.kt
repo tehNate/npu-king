@@ -175,6 +175,36 @@ class BatchApi(baseUrl: String) {
     /** Quick connectivity check used by the Connect screen. */
     fun health(): JSONObject = get("/api/health")
 
+    /** Stream a GET path to a local file (used by ModelDock downloads). */
+    fun downloadFile(path: String, dest: java.io.File, headers: Map<String, String> = emptyMap()): Long {
+        fun once(base: String): Long {
+            val builder = Request.Builder().url(base + path)
+            for ((k, v) in headers) builder.header(k, v)
+            client.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val detail = resp.body?.string().orEmpty().take(300)
+                    throw ApiException(resp.code, "HTTP ${resp.code}: $detail")
+                }
+                dest.parentFile?.mkdirs()
+                val tmp = java.io.File(dest.parentFile, dest.name + ".part")
+                resp.body!!.byteStream().use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (dest.exists()) dest.delete()
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+                return dest.length()
+            }
+        }
+        return try {
+            once(root)
+        } catch (e: IOException) {
+            if (fallbackRoot != null && e !is ApiException) once(fallbackRoot) else throw e
+        }
+    }
+
     /**
      * Generic REST call returning status + JSON body without throwing on HTTP errors.
      * Used by ChatPanel for /api/chat, /api/plans, /api/projects and /api/credits endpoints.
